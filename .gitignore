@@ -1,0 +1,34 @@
+# Local installs, binaries, captures and future trips
+*.exe
+*.dll
+*.pdb
+*.zip
+*.pcap
+*.pcapng
+*.stop
+*.status
+HIM-*.csv
+Expanded/
+Trips/*
+!Trips/Honda-20261226-121232-921.csv
+!Trips/Honda-20261226-121356-391.csv
+!Trips/Honda-20261226-123509-254.csv
+!Trips/Honda-20261226-123929-151.csv
+*.log
+*.decoded.csv
+replay/*.jsonl
+# Android local files and keys
+.gradle/
+.kotlin/
+.idea/
+**/build/
+*.iml
+local.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+.env
+.env.*
+keystore.properties
+node_modules/

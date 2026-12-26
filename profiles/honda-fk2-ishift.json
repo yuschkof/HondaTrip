@@ -1,0 +1,79 @@
+{
+  "id": "honda-eu-fk2-ishift",
+  "version": 1,
+  "label": "Honda Civic FK2 2007 · EU · i-SHIFT",
+  "observedTransport": "HIM",
+  "elmVerified": false,
+  "canIdBits": 29,
+  "signals": "../signals.json",
+  "serviceHex": "22",
+  "positiveResponseHex": "62",
+  "modules": [
+    {
+      "name": "i-SHIFT",
+      "observedUnit": "28125-RPJ-3160",
+      "requestId": "18DA1EF1",
+      "responseId": "18DAF11E",
+      "priority": [
+        "2480",
+        "24D0",
+        "2490"
+      ],
+      "groups": [
+        {
+          "payloadBytesAfterDid": 36,
+          "supportMaskBytes": 4,
+          "dids": [
+            "2480",
+            "2481",
+            "2490",
+            "24D0",
+            "24D1",
+            "24D2",
+            "24D3",
+            "24D5"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "PGM-FI",
+      "observedUnit": "37805-RSA-G420",
+      "requestId": "18DA10F1",
+      "responseId": "18DAF110",
+      "priority": [
+        "2610",
+        "2612",
+        "2663"
+      ],
+      "groups": [
+        {
+          "payloadBytesAfterDid": 54,
+          "supportMaskBytes": 6,
+          "dids": [
+            "2610",
+            "2612",
+            "2668",
+            "2611",
+            "2660",
+            "2661",
+            "2664",
+            "2613",
+            "2666",
+            "2662",
+            "2663",
+            "2665",
+            "2670"
+          ]
+        },
+        {
+          "payloadBytesAfterDid": 36,
+          "supportMaskBytes": 4,
+          "dids": [
+            "266F"
+          ]
+        }
+      ]
+    }
+  ]
+}
