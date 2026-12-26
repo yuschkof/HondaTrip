@@ -30,6 +30,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -40,15 +41,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
 import java.io.File
 
-val blue = Color(0xFF254CD9)
-val ink = Color(0xFF14223B)
-val muted = Color(0xFF596882)
-val mint = Color(0xFF007D70)
-val accent = Color(0xFFBF452B)
-val tint = Color(0xFFE8EFFF)
-val paper = Color(0xFFF3F6FC)
-
 class MainActivity : ComponentActivity() {
+    private val prefs by lazy { getSharedPreferences("display",MODE_PRIVATE) }
     private val dir by lazy { File(filesDir,"trips").apply { mkdirs() } }
     private val decoder by lazy { Decoder(assets.open("catalog.tsv")) }
     private var devices by mutableStateOf<List<BluetoothDevice>>(emptyList())
@@ -62,10 +56,16 @@ class MainActivity : ComponentActivity() {
         honda = state?.getBoolean("honda",true) ?: true
         enableEdgeToEdge()
         setContent {
-            MaterialTheme(colorScheme=lightColorScheme(primary=blue,onSurface=ink,background=paper,
-                surface=Color.White,primaryContainer=tint,secondaryContainer=tint,onSecondaryContainer=blue,
-                onSurfaceVariant=muted,outlineVariant=Color(0xFFDCE3EF))) {
-                App()
+            var mode by remember { mutableStateOf(Mode.valueOf(prefs.getString("mode",null) ?: Mode.SYSTEM.name)) }
+            var dynamic by remember { mutableStateOf(prefs.getBoolean("dynamic",false)) }
+            var appearance by remember { mutableStateOf(false) }
+            TripTheme(mode,dynamic) {
+                App { appearance=true }
+                if (appearance) Appearance(mode,dynamic,{ m,d ->
+                    mode=m
+                    dynamic=d
+                    prefs.edit().putString("mode",m.name).putBoolean("dynamic",d).apply()
+                },{ appearance=false })
             }
         }
     }
@@ -94,7 +94,14 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun App() {
+    private fun App(appearance: () -> Unit) {
+        val catalog=remember { sensorCatalog(decoder.fields) }
+        val lookup=remember { catalog.associateBy { it.field.key } }
+        var layout by remember { mutableStateOf(readLayout(prefs.getString("layout",null))) }
+        var editor by remember { mutableStateOf(false) }
+        var paceDialog by remember { mutableStateOf(false) }
+        var menu by remember { mutableStateOf(false) }
+        var pace by remember { mutableStateOf(Pace.valueOf(prefs.getString("pace",null) ?: Pace.NORMAL.name)) }
         var p by remember { mutableStateOf(TripService.panel) }
         var time by remember { mutableLongStateOf(now()) }
         var page by rememberSaveable { mutableIntStateOf(0) }
@@ -167,10 +174,26 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT>=33 && checkSelfPermission(POST_NOTIFICATIONS)!=PERMISSION_GRANTED)
                 notify.launch(POST_NOTIFICATIONS)
         }
+        if (paceDialog) PaceDialog(pace,p.active,{
+            pace=it
+            prefs.edit().putString("pace",it.name).apply()
+        },{ paceDialog=false })
+        if (editor) {
+            Surface(color=paper,modifier=Modifier.fillMaxSize()) {
+                Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal=16.dp)) {
+                    LayoutEditor(layout,catalog,{
+                        layout=it
+                        prefs.edit().putString("layout",layoutJson(it)).apply()
+                        editor=false
+                    },{ editor=false })
+                }
+            }
+            return
+        }
         Scaffold(containerColor=paper, bottomBar={
             Column {
                 if (p.active && p.ready) RecordBar(p)
-                NavigationBar(containerColor=Color.White, tonalElevation=0.dp) {
+                NavigationBar(containerColor=sheet, tonalElevation=0.dp) {
                     listOf("Панель","Датчики","Поездки").forEachIndexed { i,s ->
                         NavigationBarItem(selected=page==i,onClick={ page=i },
                             icon={ Icon(listOf(Icons.Default.Home,Icons.AutoMirrored.Filled.List,Icons.Default.DateRange)[i],null) },
@@ -181,21 +204,28 @@ class MainActivity : ComponentActivity() {
         }) { insets ->
             Column(Modifier.fillMaxSize().padding(insets).padding(horizontal=16.dp).widthIn(max=760.dp)) {
                 Row(Modifier.fillMaxWidth().height(58.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Canvas(Modifier.size(31.dp,26.dp)) {
-                        repeat(3) { i ->
-                            drawLine(if(i==2) mint else blue,Offset(size.width*(0.08f+i*0.27f),size.height*.82f),
-                                Offset(size.width*(.35f+i*.27f),size.height*.18f),5.dp.toPx(),StrokeCap.Round)
-                        }
-                    }
-                    Text("HondaTrip",Modifier.padding(start=8.dp).weight(1f),fontWeight=FontWeight.Bold,
+                    Image(androidx.compose.ui.res.painterResource(R.drawable.trip),null,
+                        Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)))
+                    Text("H-Shift",Modifier.padding(start=9.dp).weight(1f),fontWeight=FontWeight.Bold,
                         fontSize=23.sp,letterSpacing=(-.8).sp,color=ink)
                     if (p.active && !p.recording) TextButton(onClick={ TripService.instance?.disconnect(); page=0 }) {
                         Text(if (p.replay) "Завершить" else if (p.ready) "Отключить" else "Отмена")
-                    } else Text(if (p.recording) "● ЗАПИСЬ" else "ОФЛАЙН",fontSize=11.sp,color=if (p.recording) accent else muted,fontWeight=FontWeight.Bold)
+                    } else if (p.recording) Text("● ЗАПИСЬ",fontSize=11.sp,color=accent,fontWeight=FontWeight.Bold)
+                    Box {
+                        IconButton(onClick={ menu=true }) { Icon(Icons.Default.Settings,"Настройки",tint=ink) }
+                        DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                            DropdownMenuItem(text={ Text("Моя панель") },leadingIcon={Icon(Icons.Default.Edit,null)},
+                                onClick={menu=false; editor=true})
+                            DropdownMenuItem(text={ Text("Скорость опроса") },leadingIcon={Icon(Icons.Default.Refresh,null)},
+                                onClick={menu=false; paceDialog=true})
+                            DropdownMenuItem(text={ Text("Оформление") },leadingIcon={Icon(Icons.Default.Star,null)},
+                                onClick={menu=false; appearance()})
+                        }
+                    }
                 }
                 if (p.active && p.replay) Playback(p)
                 when(page) {
-                    0 -> if (p.active) Dashboard(p,time) else Setup(p,::start)
+                    0 -> if (p.active) Dashboard(p,time,layout,lookup) { editor=true } else Setup(p,::start)
                     1 -> Sensors(decoder,p,time,honda)
                     2 -> Trips(files,p.active,{ start(it.name) },{ save=it.name; export.launch(save) }, importing) {
                         importTrips.launch(arrayOf("*/*"))
@@ -222,10 +252,11 @@ class MainActivity : ComponentActivity() {
             Sheet {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(44.dp).background(tint,CircleShape),contentAlignment=Alignment.Center) {
+                        val symbolColor=blue
                         Canvas(Modifier.size(24.dp)) {
                             val w=size.width/24
                             val points=listOf(6 to 7,17 to 17,12 to 22,12 to 2,17 to 7,6 to 17)
-                            points.zipWithNext().forEach { (a,b) -> drawLine(blue,Offset(a.first*w,a.second*w),
+                            points.zipWithNext().forEach { (a,b) -> drawLine(symbolColor,Offset(a.first*w,a.second*w),
                                 Offset(b.first*w,b.second*w),2*w,StrokeCap.Round) }
                         }
                     }
@@ -275,7 +306,7 @@ class MainActivity : ComponentActivity() {
                 listOf("Стоянка" to "parking.tsv","Манёвры D/R" to "shift.tsv").forEachIndexed { i,(title,file) ->
                     Row(Modifier.fillMaxWidth().clickable { start(file,"",true,false) }.padding(vertical=5.dp),
                         verticalAlignment=Alignment.CenterVertically) {
-                        Box(Modifier.size(40.dp).background(Color(0xFFD8F5ED),CircleShape),contentAlignment=Alignment.Center) {
+                        Box(Modifier.size(40.dp).background(mint.copy(alpha=.12f),CircleShape),contentAlignment=Alignment.Center) {
                             Icon(Icons.Default.PlayArrow,"Запустить $title",tint=mint)
                         }
                         Column(Modifier.weight(1f).padding(start=12.dp)) {
@@ -295,11 +326,11 @@ class MainActivity : ComponentActivity() {
 @Composable fun Small(text: String) = Text(text,color=muted,fontSize=13.sp,lineHeight=18.sp)
 @Composable fun Heading(text: String) = Text(text,fontWeight=FontWeight.Bold,color=ink,fontSize=19.sp,letterSpacing=(-.4).sp)
 @Composable fun Note(s: String,problem: Boolean=false) {
-    Text(s,Modifier.fillMaxWidth().background(if (problem) Color(0xFFFFEAE3) else tint,
+    Text(s,Modifier.fillMaxWidth().background(if (problem) accent.copy(alpha=.10f) else tint,
         RoundedCornerShape(14.dp)).padding(12.dp),color=if (problem) accent else blue,fontSize=14.sp)
 }
 @Composable fun Sheet(content: @Composable ColumnScope.()->Unit) {
-    Surface(color=Color.White,shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()) {
+    Surface(color=sheet,shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
     }
 }

@@ -21,7 +21,8 @@ data class Panel(
     val status: String="", val error: String="", val issues: Int=0, val elm: Boolean=false,
     val values: Map<String,Meter> = emptyMap(), val rates: Map<String,String> = emptyMap(),
     val plots: Map<String,List<Point>> = emptyMap(), val failures: Map<String,String> = emptyMap(),
-    val paused: Boolean=false, val speed: Int=1, val honda: Boolean=false, val position: String="", val refreshed: Long=0
+    val paused: Boolean=false, val speed: Int=1, val honda: Boolean=false, val position: String="", val refreshed: Long=0,
+    val thermal: ThermalSnapshot?=null, val intervals: Map<String,Long> = emptyMap(), val pairMs: Long?=null
 )
 
 class TripService : Service() {
@@ -43,6 +44,11 @@ class TripService : Service() {
     private lateinit var decoder: Decoder
     private var journal: Journal? = null
     private var diagnostic: Journal? = null
+    private val intervals=mutableMapOf<String,Long>()
+    private val lastReply=mutableMapOf<String,Long>()
+    private var pairMs: Long?=null
+    private val monitor = ThermalMonitor()
+    private var thermal: ThermalSnapshot?=null
     private var total = 0
     private var checking = true
     private var errors = 0
@@ -72,7 +78,7 @@ class TripService : Service() {
         val pending = PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this,"trip").setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle(if (replay) "HondaTrip • Воспроизведение" else "HondaTrip • Bluetooth")
+            .setContentTitle(if (replay) "H-Shift • Воспроизведение" else "H-Shift • Bluetooth")
             .setContentText(if (journal!=null) "Идёт запись • нажми, чтобы открыть" else "Мониторинг параметров")
             .setContentIntent(pending).setOngoing(true).build()
     }
@@ -150,11 +156,11 @@ class TripService : Service() {
         if (!running) return
         Wire(port.inputStream,port.outputStream,port).use { wire ->
             wire.deadline(12000) { port.connect() }
-            Polling(decoder,honda,wire,::now,::accept) {
+            val pace = Pace.valueOf(getSharedPreferences("display",MODE_PRIVATE).getString("pace",null) ?: Pace.NORMAL.name)
+            Polling(decoder,honda,wire,::now,::accept,{
                 status=it
                 publish()
-            }
-                .run(probe, onReady={ checking=false }) { handleActions(); running }
+            },pace).run(probe, onReady={ checking=false }) { handleActions(); running }
         }
     }
 
@@ -222,6 +228,7 @@ class TripService : Service() {
             return
         }
         if (s.request!="0100" && s.start >= (journal?.since ?: Long.MAX_VALUE)) journal?.append(s)
+        val thermalTime = if (replay) s.received.toEpochMilli() else s.end
         if (s.data==null && s.status!="OK") {
             errors++
             val key=s.request.removePrefix("22")
@@ -229,11 +236,15 @@ class TripService : Service() {
             error="$key • ${s.status}"
             val bad=decoder.fields.filter { it.group==key }.map { it.key }
             bad.forEach { values.remove(it) }
+            thermal=monitor.accept(emptyMap(),thermalTime,bad)
             if (key=="2490") listOf("request_code","actual_code","gear_estimate","lever").forEach { values.remove(it) }
         }
         s.data?.let { data ->
             total++
+            thermal=monitor.accept(data.values,thermalTime)
             for (group in data.groups) {
+                lastReply.put(group,s.end)?.let { intervals[group]=s.end-it }
+                if (group=="2610") pairMs=lastReply["2480"]?.let { s.end-it }
                 failures.remove(group)
                 rates.getOrPut(group) { mutableListOf() }.add(s.end)
             }
@@ -258,6 +269,6 @@ class TripService : Service() {
         }
         panel=Panel(true,replay,total>0 && !probe && (replay || !checking),journal!=null,journal?.let { (t-it.since)/1000 } ?: 0,
             journal?.count ?: total,status,error,errors,elm,values.toMap(),hz,plots.mapValues { it.value.toList() },
-            failures.toMap(),paused,speed,honda,position,t)
+            failures.toMap(),paused,speed,honda,position,t,thermal,intervals.toMap(),pairMs)
     }
 }

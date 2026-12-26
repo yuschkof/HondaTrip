@@ -8,17 +8,17 @@ android {
     namespace 'io.hondatrip'
     compileSdk 36
     defaultConfig {
-        applicationId 'io.hondatrip.cloud'
-        manifestPlaceholders = [appLabel: 'HondaTrip']
+        applicationId 'io.hondatrip'
+        manifestPlaceholders = [appLabel: 'H-Shift']
         minSdk 26
         targetSdk 36
-        versionCode 3
-        versionName '1.1.1'
+        versionCode 4
+        versionName '1.2.0'
     }
     buildTypes {
         debug {
             applicationIdSuffix '.dev'
-            manifestPlaceholders = [appLabel: 'HondaTrip DEV']
+            manifestPlaceholders = [appLabel: 'H-Shift DEV']
         }
     }
     buildFeatures { compose true }

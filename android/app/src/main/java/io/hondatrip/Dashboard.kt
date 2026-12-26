@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.sp
 }
 
 @Composable fun RecordBar(p: Panel) {
-    Row(Modifier.fillMaxWidth().background(Color.White).padding(horizontal=16.dp,vertical=8.dp),
+    Row(Modifier.fillMaxWidth().background(sheet).padding(horizontal=16.dp,vertical=8.dp),
         verticalAlignment=Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(if (p.recording) "%02d:%02d:%02d".format(p.seconds/3600,p.seconds/60%60,p.seconds%60)
@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.sp
         Button(onClick={ TripService.instance?.record(!p.recording) },
             colors=ButtonDefaults.buttonColors(containerColor=if (p.recording) accent else blue),
             modifier=Modifier.height(54.dp)) {
-            Box(Modifier.size(12.dp).background(Color.White,if(p.recording) RoundedCornerShape(2.dp) else CircleShape))
+            Box(Modifier.size(12.dp).background(LocalContentColor.current,if(p.recording) RoundedCornerShape(2.dp) else CircleShape))
             Spacer(Modifier.width(9.dp))
             Text(if (p.recording) "Остановить" else "Записать",fontSize=17.sp)
         }
@@ -69,6 +69,9 @@ private fun Panel.value(t: Long,vararg keys: String): String {
 }
 
 @Composable private fun Chart(p: Panel,t: Long,first: String,second: String?=null) {
+    val primary=blue
+    val secondary=mint
+    val grid=MaterialTheme.colorScheme.outlineVariant
     val end=if (p.paused) p.plots.values.mapNotNull { it.lastOrNull()?.time }.maxOrNull() ?: t else t
     val series=listOfNotNull(first,second).map { key -> p.plots[key].orEmpty().filter { it.time>=end-20000 } }
     val points=series.flatten()
@@ -79,10 +82,10 @@ private fun Panel.value(t: Long,vararg keys: String): String {
     Canvas(Modifier.fillMaxWidth().height(84.dp)) {
         repeat(4) { i ->
             val y=size.height*i/3
-            drawLine(Color(0xFFE3E9F3),Offset(0f,y),Offset(size.width,y),1.dp.toPx())
+            drawLine(grid,Offset(0f,y),Offset(size.width,y),1.dp.toPx())
         }
         series.forEachIndexed { index,line ->
-            val color=if (index==0) blue else mint
+            val color=if (index==0) primary else secondary
             fun xy(a: Point)=Offset(size.width*(1-(end-a.time)/20000f),
                 size.height*(.5f-((a.value-mid)/range*.8).toFloat()))
             for ((a,b) in line.zipWithNext()) {
@@ -98,7 +101,7 @@ private fun Panel.value(t: Long,vararg keys: String): String {
     }
 }
 
-@Composable fun Dashboard(p: Panel,time: Long) {
+@Composable internal fun Dashboard(p: Panel,time: Long, layout: List<Block>, sensors: Map<String,Sensor>, edit: ()->Unit) {
     fun v(vararg keys: String)=p.value(time,*keys)
     val robot=v("TCM_NEW","TCM_CLTPOSACT","lever")!="—"
     val engine=p.values.any { (key,m) ->
@@ -112,11 +115,14 @@ private fun Panel.value(t: Long,vararg keys: String): String {
             if (p.honda) Status("i-SHIFT",robot)
         }
         Small(p.status)
+        if (!p.replay && p.pairMs!=null) Small("Последняя пара 2480 → 2610  ·  ${p.pairMs} мс")
         if (!p.ready) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (!p.replay && p.honda && p.ready && !robot && engine) Note("Пока доступны только данные двигателя. Можно записывать их отдельно.")
         if (p.issues>0) Note("Ошибок: ${p.issues}  ·  ${p.error}",true)
-        if (p.honda) {
-            Sheet {
+        for (block in layout.filter { it.visible }) when (block.kind) {
+            "" -> CustomCard(block,sensors,p,time)
+            "heat" -> ThermalCard(p,time)
+            "clutch" -> if (p.honda) Sheet {
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
                     Heading("Сцепление")
                     Small("24D0  ·  ${p.rates["24D0"] ?: "—"} Гц")
@@ -135,8 +141,7 @@ private fun Panel.value(t: Long,vararg keys: String): String {
                 }
                 Small("Коды запроса / факта   ${v("request_code")} / ${v("actual_code")}")
             }
-        }
-        Sheet {
+            "engine" -> Sheet {
             Heading("Двигатель")
             Row {
                 Metric("Обороты",v(rpm),"об/мин",blue)
@@ -164,7 +169,7 @@ private fun Panel.value(t: Long,vararg keys: String): String {
                 }
             }
         }
-        if (p.honda) Sheet {
+            "misfires" -> if (p.honda) Sheet {
             Heading("Пропуски зажигания")
             for (k in listOf("A","B")) {
                 Row {
@@ -176,6 +181,8 @@ private fun Panel.value(t: Long,vararg keys: String): String {
                 Metric("Маска",v("FI_MFCYL"))
             }
         }
+        }
+        TextButton(onClick=edit,modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Настроить панель") }
         Spacer(Modifier.height(6.dp))
     }
 }

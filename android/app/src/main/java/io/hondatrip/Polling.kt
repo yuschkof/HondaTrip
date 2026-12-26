@@ -6,7 +6,8 @@ import java.time.Instant
 class Polling(
     private val decoder: Decoder, private val honda: Boolean, private val wire: Wire,
     private val clock: () -> Long, private val emit: (Sample) -> Unit,
-    private val progress: (String) -> Unit
+    private val progress: (String) -> Unit,
+    private val pace: Pace = Pace.NORMAL
 ) {
     private var target: Target? = null
     private var engine: Target? = null
@@ -47,7 +48,7 @@ class Polling(
 
     private fun select(next: Target) {
         if (target==next) return
-        if (next.tx.length==8) at("ATCP18")
+        if (next.tx.length==8 && target?.tx?.take(2)!="18") at("ATCP18")
         at("ATSH"+next.tx.takeLast(6))
         at("ATCRA"+next.rx)
         target=next
@@ -133,12 +134,15 @@ class Polling(
         }
         val queries = pids.toMutableList()
         if (useHonda) queries += decoder.dids.keys.map { "22$it" }
-        val (fast,slow) = queries.partition {
-            it in listOf("010C","010D","0105") || decoder.dids[it.drop(2)]?.fast==true
+        val cadence = Cadence(pace)
+        val rotation = if (useHonda && engine!=null) {
+            Rotation(emptyList(),pollPlan(queries,decoder))
+        } else {
+            val (fast,slow) = pids.partition { it in listOf("010C","010D","0105") }
+            Rotation(fast,slow)
         }
-        val rotation = Rotation(fast,slow)
         onReady()
-        progress("Опрос • "+bus + if (honda && (!extended || engine==null)) " • доступен только OBD" else "")
+        progress("${pace.title} • "+bus + if (honda && (!extended || engine==null)) " • доступен только OBD" else "")
         var consecutive = 0
         while (active()) {
             val q = rotation.next(disabled) ?: error("Нет поддерживаемых групп")
@@ -152,7 +156,9 @@ class Polling(
                 if (n>=2 || result.payload.startsWith("7F") || result.status.contains("Маска")) disabled+=q
                 if (++consecutive>=12) error("Нет ответов • проверь адаптер и зажигание")
             }
-            Thread.sleep(30)
+            if (cadence.observe(result.data != null))
+                progress("Бережный • автоматическое замедление после ошибок")
+            Thread.sleep(cadence.pace.delay(result.end-result.start))
         }
     }
 }

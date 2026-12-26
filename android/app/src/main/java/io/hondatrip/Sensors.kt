@@ -106,7 +106,7 @@ import androidx.compose.ui.unit.sp
     val meter = p.values[f.key]
     val age = meter?.let { ((if (p.paused) p.refreshed else time) - it.time).coerceAtLeast(0) }
     val stale = age == null || age >= 4000
-    Surface(onClick = toggle, shape = RoundedCornerShape(14.dp), color = Color.White) {
+    Surface(onClick = toggle, shape = RoundedCornerShape(14.dp), color = sheet) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(sensor.title, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 20.sp, color = ink)
@@ -123,6 +123,7 @@ import androidx.compose.ui.unit.sp
                 Spacer(Modifier.height(5.dp))
                 val rate = p.rates[f.group]?.takeUnless { it == "—" }?.let { " · $it Гц" }.orEmpty()
                 Small("${f.key} · ${f.group}$rate")
+                p.intervals[f.group]?.let { Small("Последний интервал  ·  $it мс") }
                 p.failures[f.group]?.let { Text(it, color = accent, fontSize = 13.sp) }
             }
         }
