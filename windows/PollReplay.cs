@@ -9,7 +9,7 @@ partial class Direct {
  static readonly Dictionary<int,List<int>> latency=new Dictionary<int,List<int>>();
  static readonly Dictionary<int,string> samples=new Dictionary<int,string>();
  static void LoadSamples(){
-  foreach(string f in Directory.GetFiles(folder,"Honda-20261226-*.csv")){
+  foreach(string f in Directory.GetFiles(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","samples","trips"),"Honda-20261226-*.csv")){
    foreach(string line in File.ReadLines(f).Skip(1)){
     var r=line.Split(',');
     if(r[8]!="OK")continue;

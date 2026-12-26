@@ -74,7 +74,9 @@ function decode(ps){
 }
 module.exports={decode,frames};
 if(require.main===module){
-  const src=process.argv[2]||fs.readdirSync('.').filter(x=>/^iShift-\d+-\d+\.pcap$/.test(x)).sort().at(-1);
+  const {him}=require('./paths.cjs');
+  const latest=dir=>fs.readdirSync(dir).filter(x=>/^iShift-\d+-\d+\.pcap$/.test(x)).sort().map(x=>path.join(dir,x)).at(-1);
+  const src=process.argv[2]||latest('.')||latest(him);
   if(!src)throw Error('Pass a USBPcap file');
   const {rows,groups,requests}=decode(parse(src));
   if(!rows.length)throw Error('No supported i-SHIFT responses');

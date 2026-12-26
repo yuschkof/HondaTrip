@@ -1,5 +1,5 @@
 // Expand only the observed data lists, omitting identification and unrelated USB traffic.
-const fs=require('fs'),path=require('path'),defs=require('./signals.json');
+const fs=require('fs'),path=require('path'),defs=require('../profiles/signals.json');
 const {parse}=require('./usb.cjs'),{frames}=require('./decode.cjs');
 const by=Object.groupBy(defs,f=>f.did);
 function value(f,p){
@@ -70,6 +70,6 @@ if(require.main===module){
   const z=new Set(all.map(r=>r[f.key]).filter(v=>v!=null&&v!==''));
   return {'Колонка':f.key,'Сигнал HDS':f.label,'Единица':f.unit,'DID':f.did,'Байт после DID (с нуля)':f.offset,'Байт всего':f.width,'Маска':'0x'+f.mask.toString(16),'Значений в выборке':z.size,'Наблюдение':!z.size?'Нет измерений':z.size===1?'Не менялся':'Менялся','Примечание':f.info};
  });
- if(all.length)save('Honda-signals.csv',catalog);
+ if(all.length)save(path.join(__dirname,'../profiles/Honda-signals.csv'),catalog);
 }
 module.exports={load,save,expand,value};

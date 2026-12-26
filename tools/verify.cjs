@@ -1,8 +1,9 @@
 const assert=require('node:assert/strict'),fs=require('node:fs');
-const ref=require('./hds-reference.json');
+const ref=require('../samples/him/hds-reference.json');
+const {him}=require('./paths.cjs');
 const {parse}=require('./usb.cjs'),{decode}=require('./decode.cjs');
 for(const [id,n] of [['114551',142],['115225',42]]){
-  const file='iShift-20261226-'+id+'.pcap';
+  const file=require('node:path').join(him,'iShift-20261226-'+id+'.pcap');
   const buf=fs.readFileSync(file);
   let off=24;
   while(off+16<=buf.length)off+=16+buf.readUInt32LE(off+8);
@@ -34,5 +35,5 @@ for(const [id,n] of [['114551',142],['115225',42]]){
     }
   }
   const dt=live.slice(1).map((r,i)=>Date.parse(r.utc)-Date.parse(live[i].utc)).sort((x,y)=>x-y);
-  console.log(file, 'OK',n,'cycles, median gap',dt[dt.length>>1],'ms, max',dt.at(-1),'ms');
+  console.log(require('node:path').basename(file), 'OK',n,'cycles, median gap',dt[dt.length>>1],'ms, max',dt.at(-1),'ms');
 }

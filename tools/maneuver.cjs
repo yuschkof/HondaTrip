@@ -1,7 +1,8 @@
 // Offline report for this specific capture, timestamps in UTC+4.
 const fs=require('node:fs'), assert=require('node:assert/strict');
+const {him,reports}=require('./paths.cjs'),path=require('node:path');
 const stem='iShift-20261226-115613';
-const {rows,requests}=require('./decode.cjs').decode(require('./usb.cjs').parse(stem+'.pcap'));
+const {rows,requests}=require('./decode.cjs').decode(require('./usb.cjs').parse(path.join(him,stem+'.pcap')));
 const live=rows.filter(r=>r.tcm_V!=null&&r.position_mm!=null);
 assert.equal(live.length,218);
 assert.equal(requests.get('222490248024d0248124d1'),218);
@@ -77,5 +78,5 @@ svg.onpointermove=e=>{let r=svg.getBoundingClientRect(),x=(e.clientX-r.left)*101
 draw(0);
 </script></html>`;
 new Function(page.split('<script>')[1].split('</script>')[0]);
-fs.writeFileSync(stem+'.html',page);
+fs.writeFileSync(path.join(reports,stem+'.html'),page);
 console.log('Verified session and saved report');

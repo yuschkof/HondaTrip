@@ -1,4 +1,9 @@
-const fs=require('fs'),{load,save}=require('./expanded.cjs'),files=fs.readdirSync('.').filter(f=>/^iShift-20261226-\d+\.pcap$/.test(f)).concat(fs.readdirSync('Trips').filter(f=>/^Honda-20261226-\d+-\d+\.csv$/.test(f)).map(f=>'Trips/'+f)).sort((a,b)=>a.split('-')[2].localeCompare(b.split('-')[2])),by=files.map((file,i)=>load(file).map(r=>({...r,t:Date.parse(r.utc),i}))),all=by.flat(),tm=r=>new Date(r.t+14400000).toISOString().slice(11,23),round=x=>+x.toFixed(3),stats=z=>{z=z.filter(x=>x!=null&&x!==''&&isFinite(x)).map(Number).sort((a,b)=>a-b);return [z.length,...[0,.05,.5,.95,1].map(k=>z[Math.round(k*(z.length-1))]),round(z.reduce((a,b)=>a+b,0)/z.length)]},rng=(a,k)=>stats(a.map(x=>x[k])).slice(1,6).join('/'),E=all.filter(r=>r.FI_NE!=null),T=all.filter(r=>r.TCM_NEW!=null),M=all.filter(r=>r.FI_CMFIRE!=null),B=all.filter(r=>r.FI_TRGIDL!=null);
+const fs=require('fs'),path=require('node:path'),{load,save}=require('./expanded.cjs');
+const {him,trips,reports}=require('./paths.cjs');
+const files=fs.readdirSync(him).filter(f=>/^iShift-20261226-\d+\.pcap$/.test(f))
+  .concat(fs.readdirSync(trips).filter(f=>/^Honda-20261226-\d+-\d+\.csv$/.test(f)).map(f=>'Trips/'+f))
+  .sort((a,b)=>a.split('-')[2].localeCompare(b.split('-')[2]));
+const by=files.map((file,i)=>load(path.join(file.startsWith('Trips/')?trips:him,path.basename(file))).map(r=>({...r,t:Date.parse(r.utc),i}))),all=by.flat(),tm=r=>new Date(r.t+14400000).toISOString().slice(11,23),round=x=>+x.toFixed(3),stats=z=>{z=z.filter(x=>x!=null&&x!==''&&isFinite(x)).map(Number).sort((a,b)=>a-b);return [z.length,...[0,.05,.5,.95,1].map(k=>z[Math.round(k*(z.length-1))]),round(z.reduce((a,b)=>a+b,0)/z.length)]},rng=(a,k)=>stats(a.map(x=>x[k])).slice(1,6).join('/'),E=all.filter(r=>r.FI_NE!=null),T=all.filter(r=>r.TCM_NEW!=null),M=all.filter(r=>r.FI_CMFIRE!=null),B=all.filter(r=>r.FI_TRGIDL!=null);
 const long=E.filter(r=>r.i===6&&r.FI_IDLING==='ON'),match=(r,arr,dt)=>arr.filter(x=>x.i===r.i&&x.t>=r.t&&x.t-r.t<=dt)[0],pairs=long.map(r=>({...r,other:match(r,B,3000)})).filter(r=>r.other),base=pairs.filter(r=>r.other.FI_TRGIDL===670&&r.other.FI_FANH==='OFF'&&r.other.FI_FANL==='OFF'&&r.FI_ACC==='OFF'),warm=E.filter(r=>r.FI_IDLING==='ON'&&r.FI_VSP===0&&r.FI_APP===0&&r.FI_ACTLGEAR==='Neutral'),standing=T.filter(r=>['FL','FR','RL','RR'].every(s=>r['TCM_NWHL'+s]===0)&&r.TCM_APSAMT===0&&r.lever==='N'&&r.gear_request_raw===24&&r.gear_actual_raw===24&&r.TCM_NEW<850&&r.TCM_CLTPOSACT!=null),stable=standing.filter(r=>r.TCM_CLTPOSRQ>=14);
 const assert=require('assert');
 assert.deepStrictEqual([all.length,T.length,warm.length,M.length,pairs.length,base.length,standing.length,stable.length],[2218,799,238,238,222,200,593,586]);
@@ -14,7 +19,7 @@ const output=all.filter(r=>included.has(r)).map(r=>{
  const {t,i,...row}=r;
  return {file:files[i],local_time:tm(r),PGM_idle:warm.includes(r)?1:0,TCM_idle:standing.includes(r)?1:0,clutch_event:events.findIndex(z=>z.includes(r))+1,...row}
 });
-save('Idle-20261226.csv',output);
+save(path.join(reports,'Idle-20261226.csv'),output);
 const inventory=by.map((z,i)=>'<tr><td>'+files[i]+'</td><td>'+tm(z[0]).slice(0,8)+' – '+tm(z.at(-1)).slice(0,8)+'</td><td>'+z.length+'</td><td>'+warm.filter(x=>x.i===i).length+'</td><td>'+standing.filter(x=>x.i===i).length+'</td></tr>').join('');
 const html=`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Civic FK2 · Холостой ход · 26 декабря</title>
@@ -34,9 +39,9 @@ const html=`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="vie
 <tr><td>12:12:39,297</td><td>13,19 В</td><td>10,44 мм</td><td>12,73 мм</td><td>756</td></tr>
 <tr><td>12:12:39,733</td><td><strong>11,67 В</strong></td><td>3,24 мм</td><td>9,10 мм</td><td>709</td></tr>
 <tr><td>12:12:40,714</td><td>13,91 В</td><td>14,37 мм</td><td>14,39 мм</td><td>759</td></tr></table></div>
-<p>Среди 799 ответов с напряжением TCM во всех режимах медиана 14,05 В, границы 5-го и 95-го процентилей — 13,85 и 14,20 В. Ниже 12 В оказался один отсчёт. В <a href="Trips/Honda-20261226-121232-921.csv">исходном CSV</a> ему соответствуют байты 04 8F поля 2480. Рычаг в N до и после этого отсчёта, в самом ответе положение рычага не передавалось.</p>
+<p>Среди 799 ответов с напряжением TCM во всех режимах медиана 14,05 В, границы 5-го и 95-го процентилей — 13,85 и 14,20 В. Ниже 12 В оказался один отсчёт. В <a href="../trips/Honda-20261226-121232-921.csv">исходном CSV</a> ему соответствуют байты 04 8F поля 2480. Рычаг в N до и после этого отсчёта, в самом ответе положение рычага не передавалось.</p>
 <p>Блок двигателя показывал 14,0 В в 12:12:37,850 и 12:12:45,379. Между этими замерами у него нет показания напряжения. Пока неизвестно, что происходило на клеммах аккумулятора, сколько длилось снижение и было ли оно локальным.</p>
-<aside>В <a href="HDS.md">архиве HDS</a> за 29 марта 2026 года у i-SHIFT был P0562, низкое напряжение питания. Это повод проверить повторяемость. Текущий статус старой ошибки по этой записи не установлен.</aside>
+<aside>В <a href="../../docs/HDS.md">архиве HDS</a> за 29 марта 2026 года у i-SHIFT был P0562, низкое напряжение питания. Это повод проверить повторяемость. Текущий статус старой ошибки по этой записи не установлен.</aside>
 <h3>Как ведёт себя привод</h3>
 <p>В нейтрали зафиксированы пять эпизодов со снижением команды ниже 14 мм. После каждого фактическое положение вернулось к 14,39–14,40 мм. В 585 из 586 отсчётов с командой от 14 мм расхождение не превышало 0,05 мм. Медиана абсолютной разницы — 0,02 мм. Это описание выборки, не заводской допуск.</p>
 <p>Исключение в 11:49:32,585 попало на обратный ход. Команда уже 14,37 мм, положение ещё 2,02 мм. Через 0,76 с измерено 14,40 мм. Частоты опроса мало для оценки времени срабатывания или заедания.</p>
@@ -70,7 +75,7 @@ const html=`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="vie
 <div class="scroll"><table><tr><th>Файл</th><th>Интервал</th><th>Группы</th><th>ХХ двигателя</th><th>ХХ коробки</th></tr>${inventory}</table></div>
 <p>Для двигателя требовались признак холостого хода, N, нулевая скорость и педаль. Для коробки — N по рычагу, коды запроса и факта 24, все четыре скорости колёс и педаль равны нулю, менее 850 об/мин и доступное положение сцепления. Порог аналитический. Для графиков взяты также соседние ответы, включая те, где рычаг не опрашивался. Эпизоды разделены интервалом более 3 с между снижениями команды.</p>
 <p>Поля извлечены локальным декодером по таблицам HDS. Отдельные преобразования не проверены независимыми измерениями. Неполные пакеты оставлены без заполнения пропусков. Число замеров не равно длительности режима.</p></details>
-<p><a href="Idle-20261226.csv">Выборка CSV с исходными метками времени</a>　·　<a href="Honda-signals.csv">Справочник сигналов</a></p></section></main><script>
+<p><a href="Idle-20261226.csv">Выборка CSV с исходными метками времени</a>　·　<a href="../../profiles/Honda-signals.csv">Справочник сигналов</a></p></section></main><script>
 const data=${JSON.stringify(chartData)}, el=id=>document.getElementById(id), fmt=x=>String(x).replace('.',','), clock=s=>Date.parse('2026-12-26T'+s+'Z');
 function plot(id,rows,panels,focus,read){
  const root=el(id),W=Math.max(350,root.clientWidth),L=42,R=W-44,H=W>560?128:110,first=clock(rows[0][0]),span=clock(rows.at(-1)[0])-first;
@@ -111,6 +116,6 @@ function drawE(){
 function draw(){drawC();drawE();plot('rev',data.rev,[[600,1300,[[1,'Обороты по TCM, об/мин',teal]]],[0,1,[[2,'Педаль по TCM, °',orange]]]],data.rev.findIndex(r=>r[1]===1275),r=>r[0]+'　·　'+r[1]+' об/мин　·　газ '+fmt(r[2])+'°　·　сцепление '+fmt(r[3])+' мм')}
 draw();window.addEventListener('resize',draw);
 </script></html>`;
-fs.writeFileSync("Idle-20261226.html",html);
+fs.writeFileSync(path.join(reports,"Idle-20261226.html"),html);
 console.log(output.length,"rows",html.length,"chars");
 

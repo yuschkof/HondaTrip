@@ -40,6 +40,6 @@ for(const q of all){
  result.push({key,did:num.toString(16).toUpperCase(),offset,width:pid.length,mask,bit,signed,factor,add,unit,label:rus(q.id),states,info});
 }
 assert.equal(new Set(result.map(x=>x.key)).size,result.length);
-fs.writeFileSync('signals.json',JSON.stringify(result,null,1));
+fs.writeFileSync(require('node:path').join(__dirname,'../profiles/signals.json'),JSON.stringify(result,null,1));
 console.log('Mapped',result.length,'TCM',result.filter(x=>x.key.startsWith('TCM')).length);
 

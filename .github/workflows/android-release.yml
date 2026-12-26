@@ -1,4 +1,4 @@
-name: HondaTrip Android release
+name: H-Shift Android
 on:
   workflow_dispatch:
     inputs:
@@ -8,10 +8,10 @@ on:
         required: true
         default: false
   pull_request:
-    paths: ['android/**', '.github/workflows/android-release.yml']
+    paths: ['android/**', 'profiles/**', 'samples/**', 'tools/**', '.github/workflows/android-release.yml']
   push:
     branches: [main]
-    paths: ['android/**', '.github/workflows/android-release.yml']
+    paths: ['android/**', 'profiles/**', 'samples/**', 'tools/**', '.github/workflows/android-release.yml']
 
 permissions:
   contents: read
@@ -27,13 +27,25 @@ jobs:
     outputs:
       fingerprint: ${{ steps.build.outputs.fingerprint }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
+      - name: Verify Gradle wrapper
+        run: echo '81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  android/gradle/wrapper/gradle-wrapper.jar' | sha256sum -c -
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Replay archived sessions and verify decoder
+        run: |
+          node tools/replay.cjs
+          node tools/verify.cjs
+          node tools/verify-expanded.cjs
+          node tools/trip-check.cjs
       - name: Test and build unsigned APK
         id: build
         working-directory: android
@@ -51,14 +63,16 @@ jobs:
             [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
             echo "fingerprint=$pin" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/upload-artifact@v4
+      - name: Verify release package and permissions
+        run: java tools/VerifyApk.java --unsigned android/app/build/outputs/apk/release/app-release-unsigned.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'workflow_dispatch'
         with:
           name: H-Shift-DEV
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 5
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch'
         with:
           name: unsigned
@@ -77,7 +91,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned
       - name: Check package and increasing version code
@@ -124,13 +138,10 @@ jobs:
             "$signer" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
           }
           [[ "$(fingerprint "$apk")" == "$EXPECTED" ]]
-          # 1.1.0 used the separate cloud package. The pinned certificate is from 1.0.
-          if [[ ! -f previous/HondaTrip-1.1.0-debug.apk ]]; then
-            [[ "$(fingerprint previous/*.apk)" == "$EXPECTED" ]]
-          fi
+          [[ "$(fingerprint previous/*.apk)" == "$EXPECTED" ]]
           printf '\n### SHA-256\n\n' >> notes.md
           sha256sum "$apk" >> notes.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: H-Shift-signed
           path: HondaTrip-*.apk

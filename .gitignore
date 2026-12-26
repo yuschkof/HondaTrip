@@ -9,14 +9,20 @@
 *.status
 HIM-*.csv
 Expanded/
-Trips/*
-!Trips/Honda-20261226-121232-921.csv
-!Trips/Honda-20261226-121356-391.csv
-!Trips/Honda-20261226-123509-254.csv
-!Trips/Honda-20261226-123929-151.csv
+/Trips/
+/windows/Trips/
+*.part
+*.partial
+Honda-*.csv
+iShift-*.jsonl
+FK2-*.csv
+OBD-*.csv
+ELM-*.csv
+Replay-*.csv
+/samples/trips/*.csv
 *.log
 *.decoded.csv
-replay/*.jsonl
+/samples/replay/*.jsonl
 # Android local files and keys
 .gradle/
 .kotlin/

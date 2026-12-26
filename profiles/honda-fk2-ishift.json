@@ -5,7 +5,7 @@
   "observedTransport": "HIM",
   "elmVerified": false,
   "canIdBits": 29,
-  "signals": "../signals.json",
+  "signals": "signals.json",
   "serviceHex": "22",
   "positiveResponseHex": "62",
   "modules": [

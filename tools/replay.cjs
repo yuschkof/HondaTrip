@@ -3,7 +3,8 @@
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const {parse} = require('./usb.cjs'), {frames} = require('./decode.cjs');
 const {expand,load} = require('./expanded.cjs');
-const dids = new Set(require('./signals.json').map(v=>v.did));
+const {him,replay} = require('./paths.cjs');
+const dids = new Set(require('../profiles/signals.json').map(v=>v.did));
 const hex = b=>b.toString('hex').toUpperCase();
 const isTcm = id=>id==='18DA1EF1'||id==='18DAF11E';
 function select(dir,b){
@@ -60,17 +61,17 @@ if(process.argv[2]==='--export'){
  const folder=process.argv[3];
  assert(folder,'Provide source folder');
  for(const f of fs.readdirSync(folder).filter(s=>/^iShift-20261226-\d{6}\.pcap$/.test(s))){
-   fs.writeFileSync(path.join('replay',f.replace('.pcap','.jsonl')),filtered(path.join(folder,f)),{flag:'wx'});
+   fs.writeFileSync(path.join(replay,f.replace('.pcap','.jsonl')),filtered(path.join(folder,f)),{flag:'wx'});
  }
 }
 let sum=0;
-for(const f of fs.readdirSync('replay').filter(s=>/^iShift-20261226-\d{6}\.jsonl$/.test(s))){
- const dest=f.replace('.jsonl','.pcap'),lines=fs.readFileSync(path.join('replay',f),'utf8'),buf=fixture(lines);
+for(const f of fs.readdirSync(replay).filter(s=>/^iShift-20261226-\d{6}\.jsonl$/.test(s))){
+ const dest=path.join(him,f.replace('.jsonl','.pcap')),lines=fs.readFileSync(path.join(replay,f),'utf8'),buf=fixture(lines);
  if(fs.existsSync(dest))assert(fs.readFileSync(dest).equals(buf),'Refusing to replace '+dest);
  else fs.writeFileSync(dest,buf,{flag:'wx'});
  assert.equal(filtered(dest),lines);
  const rows=load(dest);
- if(process.argv[2]==='--export')assert.deepEqual(rows,load(path.join(process.argv[3],dest)));
+ if(process.argv[2]==='--export')assert.deepEqual(rows,load(path.join(process.argv[3],path.basename(dest))));
  sum+=rows.length;
  console.log(f,rows.length,'HDS groups');
 }

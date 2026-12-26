@@ -2,10 +2,10 @@ import groovy.json.JsonSlurper
 
 // Only response data and timing enter the APK. No TX stream or writable command list.
 def base = rootProject.projectDir.parentFile
-def catalog = new File(base, 'signals.json')
+def catalog = new File(base, 'profiles/signals.json')
 def profileFile = new File(base, 'profiles/honda-fk2-ishift.json')
-def parking = new File(base, 'Trips/Honda-20261226-121232-921.csv')
-def maneuvers = new File(base, 'replay/iShift-20261226-123235.jsonl')
+def parking = new File(base, 'samples/trips/Honda-20261226-121232-921.csv')
+def maneuvers = new File(base, 'samples/replay/iShift-20261226-123235.jsonl')
 def generated = layout.buildDirectory.dir('generated/tripAssets')
 tasks.register('tripAssets') {
     inputs.files catalog, profileFile, parking, maneuvers

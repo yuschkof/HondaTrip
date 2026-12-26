@@ -12,7 +12,7 @@ class CoreTest {
     private fun archive(name: String) = File(dir,"$name.tsv").readLines().map { Archive.parse(it,false) }
 
     @Test fun allColumns() {
-        val csv = File("../../Trips/Honda-20261226-123509-254.csv").readLines()
+        val csv = File("../../samples/trips/Honda-20261226-123509-254.csv").readLines()
         val cols = csv.first().split(',')
         val seen = mutableSetOf<String>()
         var count = 0
@@ -40,7 +40,7 @@ class CoreTest {
         val shifts = archive("shift").mapNotNull { decoder.decode(it.rx,it.payload).values["lever"] }
         assertEquals(89,shifts.size)
         assertEquals("DRDRDR",shifts.filterIndexed { i,x -> x!="N" && shifts.getOrNull(i-1)!=x }.joinToString(""))
-        val sample = File("../../replay/iShift-20261226-121611.jsonl").useLines { lines ->
+        val sample = File("../../samples/replay/iShift-20261226-121611.jsonl").useLines { lines ->
             lines.first { "08:29:52.826" in Instant.ofEpochMilli(it.substringAfter("\"us\":").substringBefore(',').toLong()/1000).toString() && "18DAF11E" in it }
         }
         val raw = sample.substringAfter("\"payload\":\"").substringBefore('"')
@@ -94,7 +94,7 @@ class CoreTest {
         assertFalse(allowed("222480",false,decoder))
     }
 
-    @Test fun switchEcusAndReconnect() {
+    private fun parkingReplies(): Map<String,String> {
         val payloads = mutableMapOf<String,String>()
         for (a in archive("parking")) {
             if (!a.payload.startsWith("62")) continue
@@ -106,6 +106,18 @@ class CoreTest {
                 s = s.drop(n)
             }
         }
+        return payloads
+    }
+
+    private fun frames(id: String, data: String): String {
+        val rx = decoder.dids.getValue(id).rx
+        val header = "10"+(data.length/2).toString(16)
+        val lines = listOf(header+data.take(12))+data.drop(12).chunked(14).mapIndexed { i,v -> "2${i+1}"+v }
+        return lines.joinToString("\r") { rx+it }
+    }
+
+    @Test fun switchEcusAndReconnect() {
+        val payloads = parkingReplies()
         repeat(2) {
             val commands = mutableListOf<String>()
             val responses = mutableListOf<Sample>()
@@ -124,11 +136,7 @@ class CoreTest {
                         "222663" -> "NO DATA"
                         else -> if (cmd.startsWith("AT")) "OK" else {
                             val id=cmd.drop(2)
-                            val rx=decoder.dids.getValue(id).rx
-                            val data=payloads.getValue(id)
-                            val header="10"+(data.length/2).toString(16)
-                            val lines=listOf(header+data.take(12))+data.drop(12).chunked(14).mapIndexed { i,v -> "2${i+1}"+v }
-                            lines.joinToString("\r") { rx+it }
+                            frames(id,payloads.getValue(id))
                         }
                     }
                     val bytes = (result+"\r>").toByteArray()
@@ -145,6 +153,83 @@ class CoreTest {
             assertTrue(responses.last().status.contains("NODATA"))
             assertEquals(6,responses.count { it.data!=null })
         }
+    }
+
+    // Keep this list independent of the production profile and polling scheduler.
+    @Test fun readOnlyWireCommands() {
+        val basic = "0100 0104 0105 0106 0107 010B 010C 010D 010E 010F 0110 0111".split(" ").toSet()
+        val gearbox = "2480 2481 2490 24D0 24D1 24D2 24D3 24D5".split(" ")
+        val engine = "2610 2611 2612 2613 2660 2661 2662 2663 2664 2665 2666 2668 266F 2670".split(" ")
+        val setup = "ATZ ATE0 ATL0 ATS0 ATH1 ATCAF1 ATCFC1 ATSP0 ATDPN".split(" ")
+        val headers = "ATCP18 ATSHDA10F1 ATCRA18DAF110 ATSHDA1EF1 ATCRA18DAF11E".split(" ")
+        val replies = parkingReplies()
+        assertEquals(basic,obd.keys+"0100")
+        assertEquals((gearbox+engine).toSet(),decoder.dids.keys)
+        for (service in 0..255) {
+            val prefix = "%02X".format(service)
+            if (prefix !in listOf("01","22"))
+                for (suffix in listOf("","0C","2480")) assertFalse(allowed(prefix+suffix,true,decoder))
+        }
+
+        fun simulate(honda: Boolean, protocol: String, rejectHeader: Boolean = false) {
+            val extended = protocol in listOf("7","9")
+            val physical = honda && extended
+            val rx = if (extended) "18DAF110" else "7E8"
+            val expected = if (physical && !rejectHeader) basic+(gearbox+engine).map { "22$it" } else basic
+            val adapter = setup.toMutableSet()
+            if (physical) adapter.addAll(headers)
+            if (rejectHeader) adapter.addAll(listOf("ATD","ATSP$protocol"))
+            val seen = mutableSetOf<String>()
+            val output = ByteArrayOutputStream()
+            var count = 0
+            var header = ""
+            var filter = ""
+            val input = object : InputStream() {
+                override fun read(): Int = error("Use bulk read")
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    val line = output.toString("US-ASCII")
+                    output.reset()
+                    assertTrue(line.endsWith("\r"))
+                    val cmd = line.dropLast(1)
+                    assertTrue("Unexpected wire command $cmd",cmd in expected || cmd in adapter)
+                    seen += cmd
+                    count++
+                    val result = when {
+                        cmd=="ATDPN" -> "A$protocol"
+                        cmd=="ATSHDA1EF1" && rejectHeader -> "?"
+                        cmd.startsWith("ATSH") -> { header=cmd; "OK" }
+                        cmd.startsWith("ATCRA") -> { filter=cmd; "OK" }
+                        cmd in adapter -> "OK"
+                        cmd=="0100" -> rx+"064100FFFFFFFF"
+                        cmd=="010C" || cmd=="0110" -> rx+"0441"+cmd.takeLast(2)+"0C50"
+                        cmd in basic -> rx+"0341"+cmd.takeLast(2)+"20"
+                        else -> {
+                            val id = cmd.drop(2)
+                            val ecu = if (id in gearbox) "1E" else "10"
+                            assertEquals("ATSHDA"+ecu+"F1",header)
+                            assertEquals("ATCRA18DAF1"+ecu,filter)
+                            frames(id,replies.getValue(id))
+                        }
+                    }
+                    val bytes = (result+"\r>").toByteArray()
+                    bytes.copyInto(b,off)
+                    return bytes.size
+                }
+            }
+            Wire(input,output,Closeable {}).use {
+                Polling(decoder,honda,it,System::currentTimeMillis,{},{},Pace.FAST).run(false) {
+                    count < 150 && !seen.containsAll(expected)
+                }
+            }
+            assertTrue(seen.containsAll(setup))
+            assertEquals(expected,seen-adapter)
+            assertEquals(rejectHeader,"ATD" in seen)
+            if (rejectHeader) assertTrue("ATSP$protocol" in seen)
+        }
+        simulate(true,"7")
+        simulate(false,"7")
+        simulate(true,"6")
+        simulate(true,"9",rejectHeader=true)
     }
 
     @Test fun migrateTrip() {

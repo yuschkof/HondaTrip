@@ -1,6 +1,7 @@
 const {load,expand}=require('./expanded.cjs'),assert=require('node:assert/strict'),fs=require('fs');
-const defs=require('./signals.json');
-const h=load('iShift-20261226-121611.pcap'),moves=load('iShift-20261226-123235.pcap');
+const defs=require('../profiles/signals.json');
+const {him,trips}=require('./paths.cjs'),path=require('node:path');
+const h=load(path.join(him,'iShift-20261226-121611.pcap')),moves=load(path.join(him,'iShift-20261226-123235.pcap'));
 function check(t,expected){
  let r=h.find(x=>x.utc.includes(t));
  for(let [k,v] of Object.entries(expected))assert.equal(r[k],v,k);
@@ -15,7 +16,7 @@ assert.equal(run.length,89);
 assert.equal(run.map(x=>x.lever).filter((v,i)=>v!=='N'&&v!==run[i-1]?.lever).join(''),'DRDRDR');
 assert(run.some(r=>r.gear_request_raw===1&&r.gear_actual_raw===24));
 assert(run.some(r=>r.lever==='N'&&r.gear_actual_raw===16));
-const lines=fs.readFileSync('Trips/Honda-20261226-123509-254.csv','utf8').trim().split(/\r?\n/),cols=lines.shift().split(',');
+const lines=fs.readFileSync(path.join(trips,'Honda-20261226-123509-254.csv'),'utf8').trim().split(/\r?\n/),cols=lines.shift().split(',');
 let n=0,seen=new Set();
 for(let s of lines){
  let p=s.split(',');assert.equal(p.length,cols.length);

@@ -1,5 +1,5 @@
 const fs=require('fs'),path=require('path'),assert=require('assert/strict');
-const dir=path.join(__dirname,'Trips');
+const dir=path.join(__dirname,'../samples/trips');
 for(const name of fs.readdirSync(dir).filter(f=>/^Honda-.*\.csv$/.test(f))){
 const [head,...lines]=fs.readFileSync(path.join(dir,name),'utf8').trimEnd().split(/\r?\n/);
 const cols=head.split(',');
