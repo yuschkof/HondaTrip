@@ -1,0 +1,301 @@
+package io.hondatrip
+
+import android.Manifest.permission.*
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.Intent
+import android.content.pm.PackageManager.PERMISSION_GRANTED
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.*
+import java.io.File
+
+val blue = Color(0xFF254CD9)
+val ink = Color(0xFF14223B)
+val muted = Color(0xFF596882)
+val mint = Color(0xFF007D70)
+val accent = Color(0xFFBF452B)
+val tint = Color(0xFFE8EFFF)
+val paper = Color(0xFFF3F6FC)
+
+class MainActivity : ComponentActivity() {
+    private val dir by lazy { File(filesDir,"trips").apply { mkdirs() } }
+    private val decoder by lazy { Decoder(assets.open("catalog.tsv")) }
+    private var devices by mutableStateOf<List<BluetoothDevice>>(emptyList())
+    private var warning by mutableStateOf("")
+    private var address by mutableStateOf("")
+    private var honda by mutableStateOf(false)
+    private val hasBt get() = Build.VERSION.SDK_INT<31 || checkSelfPermission(BLUETOOTH_CONNECT)==PERMISSION_GRANTED
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme(colorScheme=lightColorScheme(primary=blue,onSurface=ink,background=paper,
+                surface=Color.White,primaryContainer=tint,secondaryContainer=tint,onSecondaryContainer=blue,
+                onSurfaceVariant=muted,outlineVariant=Color(0xFFDCE3EF))) {
+                App()
+            }
+        }
+    }
+    override fun onResume() {
+        super.onResume()
+        if (hasBt) refreshDevices() else devices=emptyList()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun refreshDevices() {
+        if (!hasBt) { warning="Нужен доступ к устройствам поблизости"; return }
+        val bt = getSystemService(BluetoothManager::class.java).adapter
+        devices=if (bt?.isEnabled==true) bt.bondedDevices.filter { it.type!=BluetoothDevice.DEVICE_TYPE_LE }
+            .sortedByDescending { it.name.orEmpty().contains(Regex("OBD|ELM",RegexOption.IGNORE_CASE)) } else emptyList()
+        warning=when {
+            bt==null -> "Устройство не поддерживает Bluetooth Classic"
+            !bt.isEnabled -> "Включи Bluetooth в настройках"
+            devices.isEmpty() -> "Сначала создай пару с ELM327 в настройках Bluetooth"
+            else -> ""
+        }
+    }
+
+    @Composable
+    private fun App() {
+        var p by remember { mutableStateOf(TripService.panel) }
+        var time by remember { mutableLongStateOf(now()) }
+        var page by rememberSaveable { mutableIntStateOf(0) }
+        var recovered by remember { mutableStateOf(false) }
+        var files by remember { mutableStateOf(emptyList<File>()) }
+        val notify=rememberLauncherForActivityResult(RequestPermission()) {}
+        val scope=rememberCoroutineScope()
+        var save by rememberSaveable { mutableStateOf("") }
+        val export=rememberLauncherForActivityResult(CreateDocument("text/csv")) { uri ->
+            if (uri!=null) scope.launch {
+                val result=withContext(Dispatchers.IO) {
+                    runCatching {
+                        File(dir,save).inputStream().use { input ->
+                            checkNotNull(contentResolver.openOutputStream(uri,"wt")).use { out -> input.copyTo(out) }
+                        }
+                    }
+                }
+                Toast.makeText(this@MainActivity,if (result.isSuccess) "CSV сохранён" else "Ошибка экспорта",Toast.LENGTH_LONG).show()
+            }
+        }
+        LaunchedEffect(Unit) {
+            if (TripService.instance==null) withContext(Dispatchers.IO) {
+                runCatching { Journal.recover(dir) }.onFailure { withContext(Dispatchers.Main) { warning="Ошибка восстановления CSV" } }
+            }
+            recovered=true
+            while (isActive) {
+                p=TripService.panel
+                time=now()
+                delay(250)
+            }
+        }
+        LaunchedEffect(page,p.active,recovered) {
+            if (page==2) files=withContext(Dispatchers.IO) {
+                dir.listFiles().orEmpty().filter { it.extension=="csv" }.sortedByDescending { it.lastModified() }
+            }
+        }
+        fun start(source: String="", address: String="", honda: Boolean=false, probe: Boolean=false) {
+            if (!recovered || TripService.instance!=null) return
+            page=0
+            startForegroundService(Intent(this,TripService::class.java).putExtra("source",source)
+                .putExtra("device",address).putExtra("honda",honda).putExtra("probe",probe))
+            if (Build.VERSION.SDK_INT>=33 && checkSelfPermission(POST_NOTIFICATIONS)!=PERMISSION_GRANTED)
+                notify.launch(POST_NOTIFICATIONS)
+        }
+        Scaffold(containerColor=paper, bottomBar={
+            Column {
+                if (p.active && p.ready) RecordBar(p)
+                NavigationBar(containerColor=Color.White, tonalElevation=0.dp) {
+                    listOf("Панель","Датчики","Поездки").forEachIndexed { i,s ->
+                        NavigationBarItem(selected=page==i,onClick={ page=i },
+                            icon={ Icon(listOf(Icons.Default.Home,Icons.AutoMirrored.Filled.List,Icons.Default.DateRange)[i],null) },
+                            label={ Text(s) })
+                    }
+                }
+            }
+        }) { insets ->
+            Column(Modifier.fillMaxSize().padding(insets).padding(horizontal=16.dp).widthIn(max=760.dp)) {
+                Row(Modifier.fillMaxWidth().height(58.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Canvas(Modifier.size(31.dp,26.dp)) {
+                        repeat(3) { i ->
+                            drawLine(if(i==2) mint else blue,Offset(size.width*(0.08f+i*0.27f),size.height*.82f),
+                                Offset(size.width*(.35f+i*.27f),size.height*.18f),5.dp.toPx(),StrokeCap.Round)
+                        }
+                    }
+                    Text("HondaTrip",Modifier.padding(start=8.dp).weight(1f),fontWeight=FontWeight.Bold,
+                        fontSize=23.sp,letterSpacing=(-.8).sp,color=ink)
+                    if (p.active && !p.recording) TextButton(onClick={ TripService.instance?.disconnect(); page=0 }) {
+                        Text(if (p.replay) "Завершить" else if (p.ready) "Отключить" else "Отмена")
+                    } else Text(if (p.recording) "● ЗАПИСЬ" else "ОФЛАЙН",fontSize=11.sp,color=if (p.recording) accent else muted,fontWeight=FontWeight.Bold)
+                }
+                if (p.active && p.replay) Playback(p)
+                when(page) {
+                    0 -> if (p.active) Dashboard(p,time) else Setup(p,::start)
+                    1 -> Sensors(decoder,p,time)
+                    2 -> Trips(files,p.active,{ start(it.name) },{ save=it.name; export.launch(save) })
+                }
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Composable
+    private fun Setup(p: Panel, start: (String,String,Boolean,Boolean)->Unit) {
+        var menu by remember { mutableStateOf(false) }
+        val device=devices.find { it.address==address } ?: devices.firstOrNull()
+        val permission=rememberLauncherForActivityResult(RequestPermission()) { refreshDevices(); menu=devices.isNotEmpty() }
+        fun choose() {
+            if (!hasBt) permission.launch(BLUETOOTH_CONNECT) else {
+                refreshDevices()
+                menu=devices.isNotEmpty()
+            }
+        }
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            if (p.status!="" || p.error!="") Note(listOf(p.status,p.error).filter { it!="" }.joinToString(" • "),p.error!="")
+            Sheet {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp).background(tint,CircleShape),contentAlignment=Alignment.Center) {
+                        Canvas(Modifier.size(24.dp)) {
+                            val w=size.width/24
+                            val points=listOf(6 to 7,17 to 17,12 to 22,12 to 2,17 to 7,6 to 17)
+                            points.zipWithNext().forEach { (a,b) -> drawLine(blue,Offset(a.first*w,a.second*w),
+                                Offset(b.first*w,b.second*w),2*w,StrokeCap.Round) }
+                        }
+                    }
+                    Column(Modifier.padding(start=12.dp)) {
+                        Heading("Подключение")
+                        Small("ELM327  ·  Bluetooth Classic")
+                    }
+                }
+                Box {
+                    OutlinedButton(onClick={ choose() },modifier=Modifier.fillMaxWidth().heightIn(min=58.dp),
+                        shape=RoundedCornerShape(16.dp)) {
+                        Text(device?.name ?: "Выбрать адаптер",Modifier.weight(1f),fontSize=16.sp,color=ink)
+                        if (device!=null) Small("•• "+device.address.takeLast(5))
+                        Icon(Icons.Default.ArrowDropDown,null)
+                    }
+                    DropdownMenu(expanded=menu,onDismissRequest={ menu=false }) {
+                        devices.forEach { d -> DropdownMenuItem(text={ Text((d.name ?: "Bluetooth")+"  •  "+d.address.takeLast(5)) },
+                            onClick={ address=d.address; menu=false }) }
+                    }
+                }
+                if (warning!="") {
+                    Small(warning)
+                    TextButton(onClick={ startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text("Настройки Bluetooth") }
+                }
+                Small("ПРОФИЛЬ АВТОМОБИЛЯ")
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    listOf("OBD-II","Honda FK2").forEachIndexed { i,label ->
+                        val selected=honda==(i==1)
+                        Surface(onClick={honda=i==1},shape=RoundedCornerShape(14.dp),modifier=Modifier.weight(1f),
+                            color=if (selected) tint else paper) {
+                            Row(Modifier.padding(vertical=13.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
+                                if (selected) Icon(Icons.Default.Check,null,Modifier.size(18.dp),tint=blue)
+                                Text(" $label",color=if (selected) blue else muted,fontWeight=FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                Small(if (honda) "Civic FK2 2007 • двигатель и i-SHIFT" else "Стандартные параметры двигателя")
+                Button(onClick={ if (device==null) choose() else start("",device.address,honda,false) },
+                    modifier=Modifier.fillMaxWidth().height(54.dp)) { Text("Подключиться",fontSize=17.sp) }
+                TextButton(onClick={ if (device==null) choose() else start("",device.address,honda,true) },
+                    modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Проверить связь на стоянке") }
+            }
+            Sheet {
+                Heading("Воспроизведение")
+                Small("Записи с Civic FK2 • без адаптера")
+                listOf("Стоянка" to "parking.tsv","Манёвры D/R" to "shift.tsv").forEachIndexed { i,(title,file) ->
+                    Row(Modifier.fillMaxWidth().clickable { start(file,"",true,false) }.padding(vertical=5.dp),
+                        verticalAlignment=Alignment.CenterVertically) {
+                        Box(Modifier.size(40.dp).background(Color(0xFFD8F5ED),CircleShape),contentAlignment=Alignment.Center) {
+                            Icon(Icons.Default.PlayArrow,"Запустить $title",tint=mint)
+                        }
+                        Column(Modifier.weight(1f).padding(start=12.dp)) {
+                            Text(title,fontWeight=FontWeight.SemiBold,color=ink)
+                            Small(if (i==0) "Сцепление и питание TCM" else "Три переключения вперёд и назад")
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=muted)
+                    }
+                }
+            }
+            Small("Перед подключением закрой Car Scanner. Управляй записью только на стоянке.")
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+@Composable fun Small(text: String) = Text(text,color=muted,fontSize=13.sp,lineHeight=18.sp)
+@Composable fun Heading(text: String) = Text(text,fontWeight=FontWeight.Bold,color=ink,fontSize=19.sp,letterSpacing=(-.4).sp)
+@Composable fun Note(s: String,problem: Boolean=false) {
+    Text(s,Modifier.fillMaxWidth().background(if (problem) Color(0xFFFFEAE3) else tint,
+        RoundedCornerShape(14.dp)).padding(12.dp),color=if (problem) accent else blue,fontSize=14.sp)
+}
+@Composable fun Sheet(content: @Composable ColumnScope.()->Unit) {
+    Surface(color=Color.White,shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
+    }
+}
+
+@Composable private fun Trips(files: List<File>,active: Boolean,play: (File)->Unit,save: (File)->Unit) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val filtered=files.filter { when(tab) {
+        0 -> it.name.startsWith("FK2-") || it.name.startsWith("OBD-")
+        1 -> it.name.startsWith("Replay-")
+        else -> it.name.startsWith("ELM-")
+    } }
+    LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        item { Heading("Поездки") }
+        item {
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                listOf("Машина","Повторы","ELM").forEachIndexed { i,title ->
+                    FilterChip(selected=tab==i,onClick={tab=i},label={Text(title)})
+                }
+            }
+        }
+        if (filtered.isEmpty()) item { Note(if (tab==2) "Здесь будут журналы проверки и подключения." else "Завершённые записи появятся здесь.") }
+        if (active) item { Small("Для просмотра заверши текущий сеанс.") }
+        items(filtered) { f ->
+            Sheet {
+                Text(java.text.SimpleDateFormat("dd MMMM yyyy  ·  HH:mm:ss",java.util.Locale.forLanguageTag("ru")).format(java.util.Date(f.lastModified())),
+                    fontWeight=FontWeight.Bold)
+                Small(f.name.substringBefore('-')+"  •  "+(f.length()/1024)+" КБ"+
+                    if ("recovered" in f.name) " • восстановлено" else "")
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    if (tab!=2) OutlinedButton(onClick={play(f)},enabled=!active) { Text("Просмотр") }
+                    Button(onClick={save(f)}) { Text("Экспорт CSV") }
+                }
+            }
+        }
+    }
+}

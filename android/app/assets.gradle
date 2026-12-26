@@ -1,0 +1,55 @@
+import groovy.json.JsonSlurper
+
+// Only response data and timing enter the APK. No TX stream or writable command list.
+def base = rootProject.projectDir.parentFile
+def catalog = new File(base, 'signals.json')
+def profileFile = new File(base, 'profiles/honda-fk2-ishift.json')
+def parking = new File(base, 'Trips/Honda-20261226-121232-921.csv')
+def maneuvers = new File(base, 'replay/iShift-20261226-123235.jsonl')
+def generated = layout.buildDirectory.dir('generated/tripAssets')
+tasks.register('tripAssets') {
+    inputs.files catalog, profileFile, parking, maneuvers
+    outputs.dir generated
+    doLast {
+        def dest = generated.get().asFile
+        dest.mkdirs()
+        def json = new JsonSlurper()
+        def profile = json.parse(profileFile, 'UTF-8')
+        new File(dest, 'catalog.tsv').withWriter('UTF-8') { w ->
+            w.println([profile.id,profile.version].join('\t'))
+            profile.modules.each { m ->
+                m.groups.each { g ->
+                    g.dids.each { id ->
+                        w.println(['D',id,m.requestId,m.responseId,g.payloadBytesAfterDid,
+                            g.supportMaskBytes,m.priority.contains(id)].join('\t'))
+                    }
+                }
+            }
+            json.parse(catalog,'UTF-8').each { f ->
+                def states = f.states.collect { it.join(':') }.join('|')
+                w.println(['F',f.key,f.did,f.offset,f.width,f.mask,f.bit,f.signed,f.factor,
+                           f.add,f.unit,f.label,states].join('\t'))
+            }
+        }
+        new File(dest,'parking.tsv').withWriter('UTF-8') { w ->
+            parking.readLines('UTF-8').drop(1).each { line ->
+                def c = line.split(',')
+                if (c[8]=='OK') w.println([c[0], c[1], c[5]=='iSHIFT'?'18DAF11E':'18DAF110',c[7]].join('\t'))
+            }
+        }
+        new File(dest,'shift.tsv').withWriter('UTF-8') { w ->
+            def time = { us -> java.time.Instant.ofEpochSecond(us.intdiv(1000000), (us%1000000)*1000) }
+            def tx = null
+            maneuvers.eachLine('UTF-8') { line ->
+                def f = json.parseText(line)
+                if (f.dir=='TX') tx = f.us
+                else if (f.dir=='RX' && f.payload.startsWith('62')) {
+                    w.println([time(tx ?: f.us),time(f.us),f.id,f.payload].join('\t'))
+                    tx = null
+                }
+            }
+        }
+    }
+}
+preBuild.dependsOn tripAssets
+tasks.withType(Test).configureEach { dependsOn tripAssets }
