@@ -2,7 +2,7 @@ name: HondaTrip Android release
 on:
   push:
     branches: [main]
-    paths: ['android/releases/*.md']
+    paths: ['android/releases/*.md', '.github/workflows/android-release.yml']
 
 permissions:
   contents: read
@@ -10,7 +10,7 @@ permissions:
 jobs:
   apk:
     if: startsWith(github.event.head_commit.message, 'Release HondaTrip ')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +23,6 @@ jobs:
       - name: Build and test Android app
         working-directory: android
         run: |
-          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
           ./gradlew --no-daemon -PparallelInstall testDebugUnitTest assembleDebug lintDebug
           version=$(jq -er '.elements[0].versionName' app/build/outputs/apk/debug/output-metadata.json)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -43,7 +42,7 @@ jobs:
           retention-days: 1
   publish:
     needs: apk
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
