@@ -2,13 +2,10 @@ package io.hondatrip
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -17,7 +14,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Locale
 
 @Composable fun Playback(p: Panel) {
     Row(Modifier.fillMaxWidth().background(tint,RoundedCornerShape(16.dp)).padding(start=12.dp,end=4.dp),
@@ -52,7 +48,7 @@ import java.util.Locale
 
 private fun Panel.value(t: Long,vararg keys: String): String {
     val s=keys.firstNotNullOfOrNull { values[it]?.takeIf { m -> (if (paused) refreshed else t)-m.time<4000 }?.value } ?: return "—"
-    return if (s=="transition") "Смена" else s.replace('.',',')
+    return if (s=="transition") "Смена" else displayNumber(s)
 }
 
 @Composable private fun Status(name: String,ok: Boolean) {
@@ -97,7 +93,7 @@ private fun Panel.value(t: Long,vararg keys: String): String {
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
         Small("−20 с")
-        if (points.isNotEmpty()) Small("мин %.2f   ·   макс %.2f".format(low,high))
+        if (points.isNotEmpty()) Small("мин ${displayNumber(low.toString())}   ·   макс ${displayNumber(high.toString())}")
         Small("0 с")
     }
 }
@@ -151,7 +147,8 @@ private fun Panel.value(t: Long,vararg keys: String): String {
             if (p.honda) {
                 Row {
                     Metric("Момент",v("TCM_TRQACT"),"Н·м")
-                    Metric("Педаль",v("TCM_APSAMT","FI_APP"),"%")
+                    if (v("TCM_APSAMT")!="—") Metric("Педаль",v("TCM_APSAMT"),"°")
+                    else Metric("Педаль",v("FI_APP"),"%")
                     Metric("Скорость",v("speed_kmh","FI_VSP"),"км/ч")
                 }
                 Row {
@@ -180,43 +177,5 @@ private fun Panel.value(t: Long,vararg keys: String): String {
             }
         }
         Spacer(Modifier.height(6.dp))
-    }
-}
-
-@Composable fun Sensors(decoder: Decoder,p: Panel,time: Long) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val groups=decoder.fields.filter { f ->
-        (if (f.group in obd) f.key in p.values || f.group in p.rates || f.group in p.failures else p.honda) &&
-            "${f.key} ${f.group} ${f.label}".contains(query.trim(),true)
-    }.groupBy { it.group }
-    Column {
-        OutlinedTextField(value=query,onValueChange={query=it},modifier=Modifier.fillMaxWidth(),
-            placeholder={ Text("Датчик, код или DID") },singleLine=true,shape=RoundedCornerShape(18.dp))
-        Spacer(Modifier.height(10.dp))
-        if (groups.isEmpty()) Note(if (p.active) "Нет подходящих датчиков" else "Подключись или запусти воспроизведение на панели.")
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(5.dp)) {
-            groups.forEach { (id,fields) ->
-                item {
-                    val failure=p.failures[id]
-                    Text("$id   ·   "+(failure ?: p.rates[id]?.let { "$it Гц" } ?: "нет ответа"),
-                        Modifier.padding(vertical=6.dp),color=if (failure!=null) accent else blue,fontWeight=FontWeight.Bold)
-                }
-                items(fields,key={it.key}) { f ->
-                    val m=p.values[f.key]
-                    Row(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(14.dp)).padding(12.dp),
-                        verticalAlignment=Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(f.label,fontSize=14.sp,color=ink)
-                            Small(f.key)
-                        }
-                        Column(horizontalAlignment=Alignment.End) {
-                            Text(if (m==null) "—" else m.value+" "+f.unit,fontWeight=FontWeight.Bold,
-                                color=if (m==null || time-m.time>4000) muted else ink)
-                            if (m!=null) Small("%.1f с назад".format(Locale.getDefault(),(time-m.time)/1000f))
-                        }
-                    }
-                }
-            }
-        }
     }
 }

@@ -53,11 +53,12 @@ class MainActivity : ComponentActivity() {
     private var devices by mutableStateOf<List<BluetoothDevice>>(emptyList())
     private var warning by mutableStateOf("")
     private var address by mutableStateOf("")
-    private var honda by mutableStateOf(false)
+    private var honda by mutableStateOf(true)
     private val hasBt get() = Build.VERSION.SDK_INT<31 || checkSelfPermission(BLUETOOTH_CONNECT)==PERMISSION_GRANTED
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        honda = state?.getBoolean("honda",true) ?: true
         enableEdgeToEdge()
         setContent {
             MaterialTheme(colorScheme=lightColorScheme(primary=blue,onSurface=ink,background=paper,
@@ -67,6 +68,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("honda",honda)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onResume() {
         super.onResume()
         if (hasBt) refreshDevices() else devices=emptyList()
@@ -124,7 +130,7 @@ class MainActivity : ComponentActivity() {
                 dir.listFiles().orEmpty().filter { it.extension=="csv" }.sortedByDescending { it.lastModified() }
             }
         }
-        fun start(source: String="", address: String="", honda: Boolean=false, probe: Boolean=false) {
+        fun start(source: String="", address: String="", honda: Boolean=true, probe: Boolean=false) {
             if (!recovered || TripService.instance!=null) return
             page=0
             startForegroundService(Intent(this,TripService::class.java).putExtra("source",source)
@@ -161,7 +167,7 @@ class MainActivity : ComponentActivity() {
                 if (p.active && p.replay) Playback(p)
                 when(page) {
                     0 -> if (p.active) Dashboard(p,time) else Setup(p,::start)
-                    1 -> Sensors(decoder,p,time)
+                    1 -> Sensors(decoder,p,time,honda)
                     2 -> Trips(files,p.active,{ start(it.name) },{ save=it.name; export.launch(save) })
                 }
             }
@@ -215,9 +221,9 @@ class MainActivity : ComponentActivity() {
                 }
                 Small("ПРОФИЛЬ АВТОМОБИЛЯ")
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    listOf("OBD-II","Honda FK2").forEachIndexed { i,label ->
-                        val selected=honda==(i==1)
-                        Surface(onClick={honda=i==1},shape=RoundedCornerShape(14.dp),modifier=Modifier.weight(1f),
+                    listOf("Honda FK2","OBD-II").forEachIndexed { i,label ->
+                        val selected=honda==(i==0)
+                        Surface(onClick={honda=i==0},shape=RoundedCornerShape(14.dp),modifier=Modifier.weight(1f),
                             color=if (selected) tint else paper) {
                             Row(Modifier.padding(vertical=13.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
                                 if (selected) Icon(Icons.Default.Check,null,Modifier.size(18.dp),tint=blue)

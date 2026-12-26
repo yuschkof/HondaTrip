@@ -1,0 +1,60 @@
+name: HondaTrip Android release
+on:
+  push:
+    branches: [main]
+    paths: ['android/releases/*.md']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    if: startsWith(github.event.head_commit.message, 'Release HondaTrip ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build and test Android app
+        working-directory: android
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+          ./gradlew --no-daemon -PparallelInstall testDebugUnitTest assembleDebug lintDebug
+          version=$(jq -er '.elements[0].versionName' app/build/outputs/apk/debug/output-metadata.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          cp "releases/$version.md" notes.md
+          cp app/build/outputs/apk/debug/app-debug.apk "HondaTrip-$version-debug.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "HondaTrip-$version-debug.apk"
+          printf '\n### SHA-256\n\n' >> notes.md
+          sha256sum "HondaTrip-$version-debug.apk" >> notes.md
+          echo "$version" > version.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: |
+            android/HondaTrip-*-debug.apk
+            android/notes.md
+            android/version.txt
+          retention-days: 1
+  publish:
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-release
+      - name: Create release with the verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat version.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release create "v$version" "HondaTrip-$version-debug.apk" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "HondaTrip $version для Android" --notes-file notes.md

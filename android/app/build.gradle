@@ -9,10 +9,17 @@ android {
     compileSdk 36
     defaultConfig {
         applicationId 'io.hondatrip'
+        // Optional parallel install when the local 1.0 debug key is unavailable.
+        if (project.hasProperty('parallelInstall')) {
+            applicationIdSuffix '.cloud'
+            manifestPlaceholders = [appLabel: 'HondaTrip 1.1']
+        } else {
+            manifestPlaceholders = [appLabel: 'HondaTrip']
+        }
         minSdk 26
         targetSdk 36
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '1.1.0'
     }
     buildFeatures { compose true }
     compileOptions {

@@ -82,7 +82,7 @@ class TripService : Service() {
         if (intent==null || instance!=null) return START_NOT_STICKY
         val source = intent.getStringExtra("source").orEmpty()
         replay = source.isNotEmpty()
-        honda = if (replay) !source.startsWith("OBD-") else intent.getBooleanExtra("honda",false)
+        honda = if (replay) !source.startsWith("OBD-") else intent.getBooleanExtra("honda",true)
         probe = intent.getBooleanExtra("probe",false)
         running=true
         instance=this
@@ -254,7 +254,7 @@ class TripService : Service() {
         val hz=rates.mapValues { (_,times) ->
             times.removeAll { it < t-10000 }
             if (times.size<2 || t-times.last()>3000 || times.first()==times.last()) "—"
-            else "%.1f".format((times.size-1)*1000.0/(times.last()-times.first()))
+            else displayNumber(((times.size-1)*1000.0/(times.last()-times.first())).toString())
         }
         panel=Panel(true,replay,total>0 && !probe && (replay || !checking),journal!=null,journal?.let { (t-it.since)/1000 } ?: 0,
             journal?.count ?: total,status,error,errors,elm,values.toMap(),hz,plots.mapValues { it.value.toList() },
