@@ -11,6 +11,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -99,8 +100,36 @@ class MainActivity : ComponentActivity() {
         var page by rememberSaveable { mutableIntStateOf(0) }
         var recovered by remember { mutableStateOf(false) }
         var files by remember { mutableStateOf(emptyList<File>()) }
+        var importing by remember { mutableStateOf(false) }
+        var refresh by remember { mutableIntStateOf(0) }
         val notify=rememberLauncherForActivityResult(RequestPermission()) {}
         val scope=rememberCoroutineScope()
+        val importTrips = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty() && !importing && TripService.instance == null) scope.launch {
+                importing = true
+                try {
+                    val results = withContext(Dispatchers.IO) {
+                        uris.map { uri ->
+                            runCatching {
+                                val col = OpenableColumns.DISPLAY_NAME
+                                val name = contentResolver.query(uri, arrayOf(col), null, null, null)?.use {
+                                    if (it.moveToFirst()) it.getString(0) else null
+                                }.orEmpty()
+                                checkNotNull(contentResolver.openInputStream(uri)).use {
+                                    importTrip(dir, name, it, decoder)
+                                }
+                            }.getOrNull()
+                        }
+                    }
+                    refresh++
+                    val summary = "Добавлено: ${results.count { it == true }} · Уже есть: ${results.count { it == false }}" +
+                        " · Ошибок: ${results.count { it == null }}"
+                    Toast.makeText(this@MainActivity, summary, Toast.LENGTH_LONG).show()
+                } finally {
+                    importing = false
+                }
+            }
+        }
         var save by rememberSaveable { mutableStateOf("") }
         val export=rememberLauncherForActivityResult(CreateDocument("text/csv")) { uri ->
             if (uri!=null) scope.launch {
@@ -125,13 +154,13 @@ class MainActivity : ComponentActivity() {
                 delay(250)
             }
         }
-        LaunchedEffect(page,p.active,recovered) {
+        LaunchedEffect(page,p.active,recovered,refresh) {
             if (page==2) files=withContext(Dispatchers.IO) {
                 dir.listFiles().orEmpty().filter { it.extension=="csv" }.sortedByDescending { it.lastModified() }
             }
         }
         fun start(source: String="", address: String="", honda: Boolean=true, probe: Boolean=false) {
-            if (!recovered || TripService.instance!=null) return
+            if (importing || !recovered || TripService.instance!=null) return
             page=0
             startForegroundService(Intent(this,TripService::class.java).putExtra("source",source)
                 .putExtra("device",address).putExtra("honda",honda).putExtra("probe",probe))
@@ -168,7 +197,9 @@ class MainActivity : ComponentActivity() {
                 when(page) {
                     0 -> if (p.active) Dashboard(p,time) else Setup(p,::start)
                     1 -> Sensors(decoder,p,time,honda)
-                    2 -> Trips(files,p.active,{ start(it.name) },{ save=it.name; export.launch(save) })
+                    2 -> Trips(files,p.active,{ start(it.name) },{ save=it.name; export.launch(save) }, importing) {
+                        importTrips.launch(arrayOf("*/*"))
+                    }
                 }
             }
         }
@@ -273,7 +304,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable private fun Trips(files: List<File>,active: Boolean,play: (File)->Unit,save: (File)->Unit) {
+@Composable private fun Trips(files: List<File>,active: Boolean,play: (File)->Unit,save: (File)->Unit, importing: Boolean, load: ()->Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val filtered=files.filter { when(tab) {
         0 -> it.name.startsWith("FK2-") || it.name.startsWith("OBD-")
@@ -281,7 +312,15 @@ class MainActivity : ComponentActivity() {
         else -> it.name.startsWith("ELM-")
     } }
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        item { Heading("Поездки") }
+        item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.SpaceBetween) {
+                Heading("Поездки")
+                TextButton(onClick=load, enabled=!active && !importing) {
+                    Text(if (importing) "Импорт…" else "Импорт CSV")
+                }
+            }
+        }
         item {
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 listOf("Машина","Повторы","ELM").forEachIndexed { i,title ->
@@ -298,7 +337,7 @@ class MainActivity : ComponentActivity() {
                 Small(f.name.substringBefore('-')+"  •  "+(f.length()/1024)+" КБ"+
                     if ("recovered" in f.name) " • восстановлено" else "")
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if (tab!=2) OutlinedButton(onClick={play(f)},enabled=!active) { Text("Просмотр") }
+                    if (tab!=2) OutlinedButton(onClick={play(f)},enabled=!active && !importing) { Text("Просмотр") }
                     Button(onClick={save(f)}) { Text("Экспорт CSV") }
                 }
             }

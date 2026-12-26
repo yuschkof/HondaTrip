@@ -147,6 +147,30 @@ class CoreTest {
         }
     }
 
+    @Test fun migrateTrip() {
+        val tmp = Files.createTempDirectory("migration").toFile()
+        try {
+            val a = archive("parking").first()
+            val journal = Journal(tmp,"FK2",decoder.profile,decoder.columns,0)
+            journal.append(Sample(a.sent,a.received,10,25,"",a.rx,"",a.payload,"OK","OK",decoder.decode(a.rx,a.payload)))
+            journal.finish()
+            val original = tmp.listFiles()!!.single().readBytes()
+            fun load(name: String, bytes: ByteArray = original) = importTrip(tmp,name,bytes.inputStream(),decoder)
+            assertTrue(load("FK2-old.csv"))
+            assertFalse(load("renamed.csv"))
+            assertTrue(load("Replay-old.csv"))
+            assertThrows(IllegalArgumentException::class.java) { load("broken.csv","other".toByteArray()) }
+            assertThrows(IllegalArgumentException::class.java) { load("bad.csv",original + ByteArray(270000)) }
+            val files = tmp.listFiles()!!
+            assertEquals(3,files.size)
+            assertTrue(files.all { it.readBytes().contentEquals(original) })
+            assertTrue(files.any { it.name.startsWith("Replay-import-") })
+            assertTrue(files.any { it.name.startsWith("FK2-import-") })
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
     @Test fun export() {
         val tmp = Files.createTempDirectory("trip").toFile()
         val j = Journal(tmp,"Replay",decoder.profile,decoder.columns,5)

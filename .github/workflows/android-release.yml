@@ -1,17 +1,24 @@
 name: HondaTrip Android release
 on:
+  workflow_dispatch:
   push:
     branches: [main]
-    paths: ['android/releases/*.md', '.github/workflows/android-release.yml']
+    paths: ['android/**', '.github/workflows/android-release.yml']
 
 permissions:
   contents: read
 
+concurrency:
+  group: hondatrip-android-main
+  cancel-in-progress: false
+
 jobs:
   apk:
-    if: startsWith(github.event.head_commit.message, 'Release HondaTrip ')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      fingerprint: ${{ steps.build.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,40 +27,91 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Build and test Android app
+      - name: Test and build unsigned APK
+        id: build
         working-directory: android
         run: |
-          ./gradlew --no-daemon -PparallelInstall testDebugUnitTest assembleDebug lintDebug
-          version=$(jq -er '.elements[0].versionName' app/build/outputs/apk/debug/output-metadata.json)
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease lintDebug
+          out=app/build/outputs/apk/release
+          jq -e '.applicationId == "io.hondatrip.cloud" and (.elements | length) == 1' "$out/output-metadata.json"
+          version=$(jq -er '.elements[0].versionName' "$out/output-metadata.json")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          cp "releases/$version.md" notes.md
-          cp app/build/outputs/apk/debug/app-debug.apk "HondaTrip-$version-debug.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "HondaTrip-$version-debug.apk"
-          printf '\n### SHA-256\n\n' >> notes.md
-          sha256sum "HondaTrip-$version-debug.apk" >> notes.md
-          echo "$version" > version.txt
+          mkdir staging
+          cp "releases/$version.md" staging/notes.md
+          cp "$out/app-release-unsigned.apk" staging/unsigned.apk
+          if [[ -f signing.sha256 ]]; then
+            pin=$(cat signing.sha256)
+            [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
+            echo "fingerprint=$pin" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release HondaTrip ')
         with:
-          name: android-release
-          path: |
-            android/HondaTrip-*-debug.apk
-            android/notes.md
-            android/version.txt
+          name: unsigned
+          path: android/staging/
           retention-days: 1
+          if-no-files-found: error
+
   publish:
     needs: apk
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release HondaTrip '))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: android-release
-      - name: Create release with the verified APK
+          name: unsigned
+      - name: Check package and increasing version code
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(cat version.txt)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release create "v$version" "HondaTrip-$version-debug.apk" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "HondaTrip $version для Android" --notes-file notes.md
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          badging=$("$tools/aapt" dump badging unsigned.apk)
+          [[ "$badging" == "package: name='io.hondatrip.cloud' "* ]]
+          if grep -q '^application-debuggable' <<< "$badging"; then exit 1; fi
+          version=$(sed -n "1s/.*versionName='\([^']*\)'.*/\1/p" <<< "$badging")
+          code=$(sed -n "1s/.*versionCode='\([0-9]*\)'.*/\1/p" <<< "$badging")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$code" =~ ^[1-9][0-9]*$ ]]
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'HondaTrip-*.apk' --dir previous
+          old=$("$tools/aapt" dump badging previous/*.apk | sed -n "1s/.*versionCode='\([0-9]*\)'.*/\1/p")
+          [[ "$old" =~ ^[1-9][0-9]*$ && "$code" -gt "$old" ]]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Sign only with the pinned HondaTrip key
+        env:
+          KEYSTORE_B64: ${{ secrets.HONDATRIP_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.HONDATRIP_STORE_PASSWORD }}
+          EXPECTED: ${{ needs.apk.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_B64" || -z "$STORE_PASSWORD" || ! "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Run android/setup-signing.ps1 on the signing PC first."
+            exit 1
+          fi
+          umask 077
+          store=$(mktemp)
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$store"
+          unset KEYSTORE_B64
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          apk="HondaTrip-$VERSION.apk"
+          "$signer" sign --ks "$store" --ks-type PKCS12 --ks-key-alias hondatrip \
+            --ks-pass env:STORE_PASSWORD --out "$apk" unsigned.apk
+          unset STORE_PASSWORD
+          fingerprint() {
+            "$signer" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+          }
+          [[ "$(fingerprint "$apk")" == "$EXPECTED" ]]
+          # Only the original 1.1.0 debug release requires a one-time reinstall.
+          if [[ ! -f previous/HondaTrip-1.1.0-debug.apk ]]; then
+            [[ "$(fingerprint previous/*.apk)" == "$EXPECTED" ]]
+          fi
+          printf '\n### SHA-256\n\n' >> notes.md
+          sha256sum "$apk" >> notes.md
+      - name: Publish verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" "HondaTrip-$VERSION.apk" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "HondaTrip $VERSION для Android" --notes-file notes.md
