@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.sp
                 }
                 Text(w.state.title,Modifier.padding(start=7.dp).weight(1f),fontSize=19.sp,
                     fontWeight=FontWeight.Bold,color=color)
-                Text(if (w.target!=null) "ХХ  ${w.target} об/мин" else "ПРОГРЕВ",fontSize=11.sp,letterSpacing=1.sp,color=muted,fontWeight=FontWeight.SemiBold)
+                Text(if (w.target!=null) "Цель ХХ  ${w.target} об/мин" else "ПРОГРЕВ",fontSize=11.sp,letterSpacing=1.sp,color=muted,fontWeight=FontWeight.SemiBold)
             }
             Text(w.message,Modifier.padding(top=3.dp,bottom=12.dp),color=muted,fontSize=13.sp,lineHeight=17.sp)
             Row(horizontalArrangement=Arrangement.spacedBy(20.dp)) {
@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.sp
         }
     }
     if (info) AlertDialog(onDismissRequest={info=false},title={Text("Как оценён прогрев")},
-        text={Text("Обороты ХХ здесь задаёт ЭБУ. Плавный старт отмечаем после двух стабильных замеров при антифризе от ${fk2Heat.coolantCold} °C. В мороз и после долгой стоянки Honda советует несколько минут прогрева.\n\nДля Tech Ready нужны два замера масла от ${fk2Heat.oilReady} °C и антифриз от ${fk2Heat.coolantReady} °C. При остывании масла ниже ${fk2Heat.oilReadyExit} °C статус снимается.\n\nЭто ориентиры приложения. Они не подтверждают готовность коробки или включение VTEC. Следи за штатными индикаторами.")},
+        text={Text("Обороты ХХ здесь задаёт ЭБУ. Плавный старт отмечаем после двух стабильных замеров при антифризе от ${fk2Heat.coolantCold} °C. В мороз и после долгой стоянки Honda советует несколько минут прогрева.\n\nДля VTEC READY нужны два замера масла от ${fk2Heat.oilReady} °C и антифриз от ${fk2Heat.coolantReady} °C. При остывании масла ниже ${fk2Heat.oilReadyExit} °C статус снимается.\n\nЭто ориентиры приложения. Они не подтверждают готовность коробки или включение VTEC. Следи за штатными индикаторами.")},
         confirmButton={ TextButton(onClick={info=false}) { Text("Понятно") } })
 }
 

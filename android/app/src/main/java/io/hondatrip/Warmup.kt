@@ -12,7 +12,7 @@ internal val fk2Heat=ThermalProfile()
 
 internal enum class Heat(val title: String) {
     NO_DATA("Нет данных"), OFF("Двигатель выключен"), COLD("Идёт прогрев"),
-    GENTLE("Щадящий режим"), PARTIAL("Почти прогрет"), READY("Tech Ready"),
+    GENTLE("Щадящий режим"), PARTIAL("Почти прогрет"), READY("VTEC READY"),
     CHECK("Проверь приборы")
 }
 
@@ -116,8 +116,8 @@ class ThermalSnapshot internal constructor(private val meters: Map<String,Meter>
             return show(Heat.COLD,"Повышенные обороты холостого хода")
         if (oil==null) return show(Heat.GENTLE,"Нет данных о масле. Оценка приблизительная.")
         if (ready && water>=c.coolantReady) return show(Heat.READY,"Масло и антифриз прогреты")
-        if (warm && water>=c.coolantCold) return show(Heat.PARTIAL,
-            if (oil>=c.oilReady && water>=c.coolantReady) "Проверяем следующий замер масла" else "Масло прогревается. Избегай высоких оборотов.")
+        if (oil>=c.oilReady && water>=c.coolantReady) return show(Heat.PARTIAL,"Проверяем следующий замер масла")
+        if (warm && water>=c.coolantCold) return show(Heat.PARTIAL,"Идёт прогрев. Избегай высоких оборотов.")
         if (speed==0 && goal!=null && goal>c.idleLimit && water<c.coolantReady)
             return show(Heat.GENTLE,"Холостые обороты ещё повышены")
         if (speed==0 && water>=c.coolantCold && idleConfirmed && goal!=null && kotlin.math.abs(rpm-goal)<=c.idleTolerance)
