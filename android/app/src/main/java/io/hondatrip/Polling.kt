@@ -7,7 +7,8 @@ class Polling(
     private val decoder: Decoder, private val honda: Boolean, private val wire: Wire,
     private val clock: () -> Long, private val emit: (Sample) -> Unit,
     private val progress: (String) -> Unit,
-    private val pace: Pace = Pace.NORMAL
+    private val pace: Pace = Pace.NORMAL,
+    private val priority: Priority = Priority.DAILY
 ) {
     private var target: Target? = null
     private var engine: Target? = null
@@ -15,6 +16,7 @@ class Polling(
     private val disabled = mutableSetOf<String>()
     private val failures = mutableMapOf<String,Int>()
     private var protocol = ""
+    val canProtocol get()=protocol
     private var first = true
 
     private fun exchange(cmd: String, address: Target?, timeout: Long, parse: (String) -> Sample): Sample {
@@ -136,13 +138,14 @@ class Polling(
         if (useHonda) queries += decoder.dids.keys.map { "22$it" }
         val cadence = Cadence(pace)
         val rotation = if (useHonda && engine!=null) {
-            Rotation(emptyList(),pollPlan(queries,decoder))
+            Rotation(emptyList(),pollPlan(queries,decoder,priority))
         } else {
             val (fast,slow) = pids.partition { it in listOf("010C","010D","0105") }
             Rotation(fast,slow)
         }
         onReady()
-        progress("${pace.title} • "+bus + if (honda && (!extended || engine==null)) " • доступен только OBD" else "")
+        val mode=if (useHonda && engine!=null) priority.title else "Только OBD"
+        progress("$mode · ${pace.title} · $bus")
         var consecutive = 0
         while (active()) {
             val q = rotation.next(disabled) ?: error("Нет поддерживаемых групп")

@@ -6,7 +6,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -39,7 +42,7 @@ internal fun readLayout(text: String?): List<Block> = runCatching {
         val keys=b.getJSONArray("keys")
         Block(b.getString("title"),b.getString("kind"),List(keys.length()) { keys.getString(it) },b.getBoolean("visible"))
     }
-}.getOrDefault(defaults)
+}.getOrDefault(defaults).sortedBy { it.kind!="heat" }
 
 internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
     if (i in indices && to in indices) add(to,removeAt(i))
@@ -51,8 +54,8 @@ internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
 }
 
 @Composable internal fun LayoutEditor(original: List<Block>, sensors: List<Sensor>, save: (List<Block>)->Unit, back: ()->Unit) {
-    var rows by remember { mutableStateOf(original) }
-    var editing by remember { mutableStateOf<Int?>(null) }
+    var rows by rememberSaveable(stateSaver=Saver(save={ layoutJson(it) },restore={ readLayout(it) })) { mutableStateOf(original) }
+    var editing by rememberSaveable { mutableStateOf<Int?>(null) }
     val index=editing
     val lookup=remember(sensors) { sensors.associateBy { it.field.key } }
     if (index!=null) {
@@ -60,7 +63,7 @@ internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
         EditGroup(item ?: Block(""),sensors,{ editing=null }) { block ->
             rows=when {
                 block==null -> rows.filterIndexed { i,_ -> i!=index }
-                item==null -> listOf(block)+rows
+                item==null -> (listOf(block)+rows).sortedBy { it.kind!="heat" }
                 else -> rows.mapIndexed { i,b -> if (i==index) block else b }
             }
             editing=null
@@ -72,22 +75,31 @@ internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
         item { Small("Выбери блоки и расположи их в удобном порядке. В свои группы можно добавить любые датчики.") }
         item {
-            FilledTonalButton(onClick={editing=rows.size},modifier=Modifier.fillMaxWidth().height(48.dp)) {
+            FilledTonalButton(onClick={editing=rows.size},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {
                 Icon(Icons.Default.Add,null)
                 Text("Создать группу")
             }
         }
         itemsIndexed(rows) { i,b ->
-            Surface(shape=RoundedCornerShape(18.dp),color=sheet) {
-                Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Checkbox(b.visible,{ visible -> rows=rows.mapIndexed { n,x -> if (i==n) b.copy(visible=visible) else x } })
-                    Column(Modifier.weight(1f).clickable(enabled=b.kind=="") { editing=i }.padding(vertical=8.dp)) {
-                        Text(b.title,fontWeight=FontWeight.SemiBold,color=if (b.visible) ink else muted)
-                        if (b.kind=="") Text(b.keys.mapNotNull { lookup[it]?.title }.joinToString(" · "),
-                            fontSize=12.sp,color=muted,maxLines=2,lineHeight=16.sp)
-                    }
+            Surface(shape=MaterialTheme.shapes.medium,color=sheet) {
+                val compact=compactText()
+                val controls: @Composable RowScope.()->Unit = {
                     if (b.kind=="") IconButton(onClick={editing=i}) { Icon(Icons.Default.Edit,"Изменить группу",tint=blue) }
-                    Arrows(i,rows.size) { rows=rows.move(i,it) }
+                    val pinned=rows.takeWhile { it.kind=="heat" }.size
+                    if (b.kind!="heat") Arrows(i-pinned,rows.size-pinned) { rows=rows.move(i,it+pinned) }
+                }
+                Column(Modifier.fillMaxWidth().padding(vertical=4.dp)) {
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Checkbox(b.visible,{ visible -> rows=rows.mapIndexed { n,x -> if (i==n) b.copy(visible=visible) else x } },
+                            modifier=Modifier.semantics { contentDescription=b.title })
+                        Column(Modifier.weight(1f).clickable(enabled=b.kind=="") { editing=i }.padding(vertical=8.dp)) {
+                            Text(b.title,style=MaterialTheme.typography.titleMedium,color=if (b.visible) ink else muted)
+                            if (b.kind=="heat") Small("Закреплён сверху")
+                            if (b.kind=="") Small(b.keys.mapNotNull { lookup[it]?.title }.joinToString(" · "))
+                        }
+                        if (!compact) controls()
+                    }
+                    if (compact) Row(Modifier.align(Alignment.End),content=controls)
                 }
             }
         }
@@ -95,8 +107,8 @@ internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
     }
 }
 
-@Composable private fun EditorHeader(title: String, back: ()->Unit, save: ()->Unit, enabled: Boolean) {
-    Row(Modifier.fillMaxWidth().height(64.dp),verticalAlignment=Alignment.CenterVertically) {
+@Composable internal fun EditorHeader(title: String, back: ()->Unit, save: ()->Unit, enabled: Boolean) {
+    Row(Modifier.fillMaxWidth().heightIn(min=64.dp),verticalAlignment=Alignment.CenterVertically) {
         IconButton(onClick=back) { Icon(Icons.Default.Close,"Отмена") }
         Text(title,Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=19.sp,color=ink)
         TextButton(onClick=save,enabled=enabled) { Text("Готово") }
@@ -104,9 +116,9 @@ internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
 }
 
 @Composable private fun EditGroup(original: Block, catalog: List<Sensor>, back: ()->Unit, apply: (Block?)->Unit) {
-    var title by remember { mutableStateOf(original.title) }
-    var selected by remember { mutableStateOf(original.keys) }
-    var query by remember { mutableStateOf("") }
+    var title by rememberSaveable { mutableStateOf(original.title) }
+    var selected by rememberSaveable { mutableStateOf(original.keys) }
+    var query by rememberSaveable { mutableStateOf("") }
     var expanded by remember { mutableStateOf<Section?>(null) }
     var deleting by remember { mutableStateOf(false) }
     val lookup = remember(catalog) { catalog.associateBy { it.field.key } }
@@ -114,11 +126,11 @@ internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
     BackHandler { back() }
     EditorHeader("Группа",back,{ apply(Block(title.trim(),keys=selected)) },title.isNotBlank() && selected.isNotEmpty())
     OutlinedTextField(title,{ title=it.take(36) },label={ Text("Название группы") },
-        modifier=Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(16.dp))
+        modifier=Modifier.fillMaxWidth(),singleLine=true,shape=MaterialTheme.shapes.medium)
     OutlinedTextField(query,{ query=it },leadingIcon={Icon(Icons.Default.Search,null)},
         placeholder={ Text("Датчик или код") },trailingIcon={ if (query!="") IconButton(onClick={query=""}) {
             Icon(Icons.Default.Close,"Очистить поиск") } },singleLine=true,
-        modifier=Modifier.fillMaxWidth().padding(vertical=10.dp),shape=RoundedCornerShape(16.dp))
+        modifier=Modifier.fillMaxWidth().padding(vertical=10.dp),shape=MaterialTheme.shapes.medium)
     val scroll=androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(query) { scroll.scrollToItem(0) }
     LazyColumn(state=scroll,contentPadding=PaddingValues(bottom=28.dp)) {

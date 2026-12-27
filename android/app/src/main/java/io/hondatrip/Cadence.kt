@@ -8,9 +8,44 @@ enum class Pace(val title: String, val pause: Long, val minimum: Long) {
     fun delay(duration: Long) = maxOf(pause, minimum-duration)
 }
 
+enum class Priority(val title: String, val hint: String) {
+    DAILY("Повседневный","Обычная очередь всех датчиков"),
+    SHIFT("i-SHIFT","Передача, привод и скольжение чаще"),
+    ENGINE("Двигатель","Обороты, дроссель и смесь чаще"),
+    BOTH("Коробка + двигатель","Шесть основных групп каждый круг, остальные по очереди");
+
+    companion object {
+        fun from(key: String?) = entries.find { it.name==key } ?: DAILY
+    }
+}
+
 // Keep clutch, gear and the two engine speed readings together. Alternate secondary
 // engine groups and rotate all background queries even with missing ECUs.
-internal fun pollPlan(queries: List<String>, decoder: Decoder): List<String> {
+internal fun pollPlan(queries: List<String>, decoder: Decoder, priority: Priority=Priority.DAILY): List<String> {
+    if (priority!=Priority.DAILY && queries.any { it.startsWith("22") }) {
+        val shift=listOf("222490","2224D0","222480").filter { it in queries }
+        val engine=listOf("222610","222612","222611").filter { it in queries }
+        val thermal=listOf("222666","222661").filter { it in queries }
+        val rest=queries-shift.toSet()-engine.toSet()-thermal.toSet()
+        // One background slot per lap in BOTH. Align the thermal rotation with the
+        // cycle boundary, including when one of the two groups is unavailable.
+        val both=priority==Priority.BOTH
+        val rounds=if (both) maxOf(4,(rest.size+3)/4*4) else 8
+        return buildList {
+            repeat(rounds) { i ->
+                val (box,fi)=rest.subList(i*rest.size/rounds,(i+1)*rest.size/rounds)
+                    .partition { decoder.dids[it.drop(2)]?.tx=="18DA1EF1" }
+                addAll(box)
+                repeat(if (priority==Priority.SHIFT) 3 else 1) { addAll(shift) }
+                addAll(engine)
+                addAll(fi)
+                if (priority==Priority.ENGINE) addAll(engine)
+                if (thermal.isNotEmpty() && (!both || i%2==0))
+                    add(thermal[(if (both) i/2 else i)%thermal.size])
+                if (priority==Priority.ENGINE) addAll(engine)
+            }
+        }
+    }
     if ("222480" !in queries) return queries
     val primary = listOf("222490","2224D0","222480","222610").filter { it in queries }
     val slowSensors = listOf("222666","222661","010C").filter { it in queries }

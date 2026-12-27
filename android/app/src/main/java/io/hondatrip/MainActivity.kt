@@ -6,8 +6,9 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.activity.compose.BackHandler
+import androidx.core.net.toUri
+import androidx.compose.ui.platform.LocalDensity
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -23,8 +24,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,12 +35,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
 import java.io.File
 
@@ -47,6 +48,7 @@ class MainActivity : ComponentActivity() {
     private val decoder by lazy { Decoder(assets.open("catalog.tsv")) }
     private var devices by mutableStateOf<List<BluetoothDevice>>(emptyList())
     private var warning by mutableStateOf("")
+    private var denied by mutableStateOf(false)
     private var address by mutableStateOf("")
     private var honda by mutableStateOf(true)
     private val hasBt get() = Build.VERSION.SDK_INT<31 || checkSelfPermission(BLUETOOTH_CONNECT)==PERMISSION_GRANTED
@@ -58,7 +60,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             var mode by remember { mutableStateOf(Mode.valueOf(prefs.getString("mode",null) ?: Mode.SYSTEM.name)) }
             var dynamic by remember { mutableStateOf(prefs.getBoolean("dynamic",false)) }
-            var appearance by remember { mutableStateOf(false) }
+            var appearance by rememberSaveable { mutableStateOf(false) }
             TripTheme(mode,dynamic) {
                 App { appearance=true }
                 if (appearance) Appearance(mode,dynamic,{ m,d ->
@@ -81,7 +83,12 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("MissingPermission")
     private fun refreshDevices() {
-        if (!hasBt) { warning="Нужен доступ к устройствам поблизости"; return }
+        if (!hasBt) {
+            denied=true
+            warning="Разреши доступ к устройствам поблизости, чтобы выбрать ELM327."
+            return
+        }
+        denied=false
         val bt = getSystemService(BluetoothManager::class.java).adapter
         devices=if (bt?.isEnabled==true) bt.bondedDevices.filter { it.type!=BluetoothDevice.DEVICE_TYPE_LE }
             .sortedByDescending { it.name.orEmpty().contains(Regex("OBD|ELM",RegexOption.IGNORE_CASE)) } else emptyList()
@@ -98,15 +105,18 @@ class MainActivity : ComponentActivity() {
         val catalog=remember { sensorCatalog(decoder.fields) }
         val lookup=remember { catalog.associateBy { it.field.key } }
         var layout by remember { mutableStateOf(readLayout(prefs.getString("layout",null))) }
-        var editor by remember { mutableStateOf(false) }
-        var paceDialog by remember { mutableStateOf(false) }
+        var editor by rememberSaveable { mutableStateOf(false) }
+        var paceDialog by rememberSaveable { mutableStateOf(false) }
         var menu by remember { mutableStateOf(false) }
         var pace by remember { mutableStateOf(Pace.valueOf(prefs.getString("pace",null) ?: Pace.NORMAL.name)) }
+        var priority by remember { mutableStateOf(Priority.from(prefs.getString("priority",null))) }
         var p by remember { mutableStateOf(TripService.panel) }
         var time by remember { mutableLongStateOf(now()) }
         var page by rememberSaveable { mutableIntStateOf(0) }
         var recovered by remember { mutableStateOf(false) }
-        var files by remember { mutableStateOf(emptyList<File>()) }
+        var files by remember { mutableStateOf<List<File>?>(null) }
+        var recoveryError by remember { mutableStateOf(false) }
+        var importResult by rememberSaveable { mutableStateOf("") }
         var importing by remember { mutableStateOf(false) }
         var refresh by remember { mutableIntStateOf(0) }
         val notify=rememberLauncherForActivityResult(RequestPermission()) {}
@@ -114,6 +124,7 @@ class MainActivity : ComponentActivity() {
         val importTrips = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty() && !importing && TripService.instance == null) scope.launch {
                 importing = true
+                importResult = ""
                 try {
                     val results = withContext(Dispatchers.IO) {
                         uris.map { uri ->
@@ -131,7 +142,7 @@ class MainActivity : ComponentActivity() {
                     refresh++
                     val summary = "Добавлено: ${results.count { it == true }} · Уже есть: ${results.count { it == false }}" +
                         " · Ошибок: ${results.count { it == null }}"
-                    Toast.makeText(this@MainActivity, summary, Toast.LENGTH_LONG).show()
+                    importResult = summary + if (results.any { it == null }) "\nПроверь формат CSV и свободное место. Повтори импорт нужных файлов." else ""
                 } finally {
                     importing = false
                 }
@@ -152,32 +163,40 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(Unit) {
             if (TripService.instance==null) withContext(Dispatchers.IO) {
-                runCatching { Journal.recover(dir) }.onFailure { withContext(Dispatchers.Main) { warning="Ошибка восстановления CSV" } }
+                runCatching { Journal.recover(dir) }.onFailure { withContext(Dispatchers.Main) { recoveryError=true } }
             }
             recovered=true
             while (isActive) {
                 p=TripService.panel
-                time=now()
-                delay(250)
+                time=if (p.replay) p.refreshed else now()
+                delay(if (p.active && page==0) 100L else 250L)
             }
         }
         LaunchedEffect(page,p.active,recovered,refresh) {
-            if (page==2) files=withContext(Dispatchers.IO) {
+            if (page==2 && recovered) files=withContext(Dispatchers.IO) {
                 dir.listFiles().orEmpty().filter { it.extension=="csv" }.sortedByDescending { it.lastModified() }
             }
         }
-        fun start(source: String="", address: String="", honda: Boolean=true, probe: Boolean=false) {
+        fun start(source: String="", address: String="", honda: Boolean=true, probe: Boolean=false,
+                  benchmark: Boolean=false, passive: Boolean=false) {
             if (importing || !recovered || TripService.instance!=null) return
             page=0
             startForegroundService(Intent(this,TripService::class.java).putExtra("source",source)
-                .putExtra("device",address).putExtra("honda",honda).putExtra("probe",probe))
+                .putExtra("device",address).putExtra("honda",honda).putExtra("probe",probe)
+                .putExtra("benchmark",benchmark).putExtra("passive",passive))
             if (Build.VERSION.SDK_INT>=33 && checkSelfPermission(POST_NOTIFICATIONS)!=PERMISSION_GRANTED)
                 notify.launch(POST_NOTIFICATIONS)
         }
-        if (paceDialog) PaceDialog(pace,p.active,{
-            pace=it
-            prefs.edit().putString("pace",it.name).apply()
-        },{ paceDialog=false })
+        val pages=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+        if (paceDialog) {
+            PaceSettings(pace,priority,honda,p.active,{ tempo,order ->
+                pace=tempo
+                priority=order
+                prefs.edit().putString("pace",tempo.name).putString("priority",order.name).apply()
+                paceDialog=false
+            },{ paceDialog=false })
+            return
+        }
         if (editor) {
             Surface(color=paper,modifier=Modifier.fillMaxSize()) {
                 Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal=16.dp)) {
@@ -190,27 +209,38 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
+        BackHandler(page!=0) { page=0 }
+        val short=LocalConfiguration.current.screenHeightDp<480
+        val searching=page==1 && keyboardVisible()
         Scaffold(containerColor=paper, bottomBar={
-            Column {
-                if (p.active && p.ready) RecordBar(p)
-                NavigationBar(containerColor=sheet, tonalElevation=0.dp) {
+            if (!searching) Column(Modifier.background(sheet).navigationBarsPadding()) {
+                if (p.active && p.ready) {
+                    if (p.replay) Playback(p)
+                    if (!p.replay || p.recording) RecordBar(p)
+                }
+                HorizontalDivider()
+                NavigationBar(containerColor=sheet, tonalElevation=0.dp,windowInsets=WindowInsets(0),
+                    modifier=if (short) Modifier.height(52.dp) else Modifier) {
                     listOf("Панель","Датчики","Поездки").forEachIndexed { i,s ->
                         NavigationBarItem(selected=page==i,onClick={ page=i },
-                            icon={ Icon(listOf(Icons.Default.Home,Icons.AutoMirrored.Filled.List,Icons.Default.DateRange)[i],null) },
-                            label={ Text(s) })
+                            icon={ Icon(painterResource(listOf(R.drawable.gauge,R.drawable.signal,R.drawable.journeys)[i]),
+                                if (short) s else null) },
+                            label=if (short) null else ({ Text(s) }))
                     }
                 }
             }
         }) { insets ->
-            Column(Modifier.fillMaxSize().padding(insets).padding(horizontal=16.dp).widthIn(max=760.dp)) {
-                Row(Modifier.fillMaxWidth().height(58.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Image(androidx.compose.ui.res.painterResource(R.drawable.trip),null,
-                        Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)))
-                    Text("H-Shift",Modifier.padding(start=9.dp).weight(1f),fontWeight=FontWeight.Bold,
-                        fontSize=23.sp,letterSpacing=(-.8).sp,color=ink)
-                    if (p.active && !p.recording) TextButton(onClick={ TripService.instance?.disconnect(); page=0 }) {
-                        Text(if (p.replay) "Завершить" else if (p.ready) "Отключить" else "Отмена")
-                    } else if (p.recording) Text("● ЗАПИСЬ",fontSize=11.sp,color=accent,fontWeight=FontWeight.Bold)
+            Column(Modifier.padding(insets).consumeWindowInsets(insets).fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally)
+                .widthIn(max=720.dp).fillMaxSize().padding(horizontal=16.dp)) {
+                if (!searching) Row(Modifier.fillMaxWidth().heightIn(min=if (short) 48.dp else 64.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.trip),null,Modifier.size(36.dp).clip(MaterialTheme.shapes.small))
+                    Text("H-Shift",Modifier.padding(start=10.dp).weight(1f),style=MaterialTheme.typography.headlineSmall,color=ink)
+                    if (p.active && !p.recording) {
+                        val end=if (p.replay) "Завершить" else if (p.ready) "Отключить" else "Отмена"
+                        val disconnect={ TripService.instance?.disconnect(); page=0 }
+                        if (compactText()) IconButton(onClick=disconnect) { Icon(Icons.Default.Close,end) }
+                        else TextButton(onClick=disconnect) { Text(end) }
+                    } else if (p.recording) Text("Запись",color=accent,style=MaterialTheme.typography.labelLarge)
                     Box {
                         IconButton(onClick={ menu=true }) { Icon(Icons.Default.Settings,"Настройки",tint=ink) }
                         DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
@@ -223,12 +253,21 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                if (p.active && p.replay) Playback(p)
-                when(page) {
-                    0 -> if (p.active) Dashboard(p,time,layout,lookup) { editor=true } else Setup(p,::start)
-                    1 -> Sensors(decoder,p,time,honda)
-                    2 -> Trips(files,p.active,{ start(it.name) },{ save=it.name; export.launch(save) }, importing) {
-                        importTrips.launch(arrayOf("*/*"))
+                if (recoveryError) Note("Не удалось восстановить CSV. Проверь свободное место и перезапусти приложение.",true)
+                if (!recovered || importing) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Small(if (importing) "Импорт CSV…" else "Восстановление записей…")
+                }
+                if (p.seeking) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Small("Переход к ${replayClock(p.elapsedMs)}…")
+                } else pages.SaveableStateProvider(page) {
+                    when(page) {
+                        0 -> if (p.active) Dashboard(p,time,layout,lookup) { editor=true }
+                            else Setup(p,recovered && !importing,pace,priority,{paceDialog=true},::start)
+                        1 -> Sensors(decoder,p,time,honda)
+                        2 -> Trips(files,p.active,{ start(it.name) },{ save=it.name; export.launch(save) },
+                            importing,importResult) { importTrips.launch(arrayOf("*/*")) }
                     }
                 }
             }
@@ -237,9 +276,21 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("MissingPermission")
     @Composable
-    private fun Setup(p: Panel, start: (String,String,Boolean,Boolean)->Unit) {
+    private fun Setup(p: Panel, enabled: Boolean, pace: Pace, priority: Priority, settings: ()->Unit,
+                      start: (String,String,Boolean,Boolean,Boolean,Boolean)->Unit) {
         var menu by remember { mutableStateOf(false) }
+        var test by remember { mutableStateOf<String?>(null) }
         val device=devices.find { it.address==address } ?: devices.firstOrNull()
+        if (test!=null && device!=null) {
+            val passive=test=="can"
+            AlertDialog(onDismissRequest={test=null},title={Text(if (passive) "Слушать CAN?" else "Проверить скорость?")},
+                text={Text(if (passive) "Только на стоянке. Два прохода до 4 секунд. Адаптер должен поддерживать тихий режим. Содержимое кадров не сохраняется."
+                    else "На стоянке с включённым зажиганием. Замер займёт минуту после подключения. Выбран режим «${pace.title}»." )},
+                confirmButton={TextButton(enabled=enabled,onClick={
+                    test=null
+                    start("",device.address,honda,false,!passive,passive)
+                }) { Text("Начать") }},dismissButton={TextButton(onClick={test=null}) { Text("Отмена") }})
+        }
         val permission=rememberLauncherForActivityResult(RequestPermission()) { refreshDevices(); menu=devices.isNotEmpty() }
         fun choose() {
             if (!hasBt) permission.launch(BLUETOOTH_CONNECT) else {
@@ -247,129 +298,192 @@ class MainActivity : ComponentActivity() {
                 menu=devices.isNotEmpty()
             }
         }
-        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            if (p.status!="" || p.error!="") Note(listOf(p.status,p.error).filter { it!="" }.joinToString(" • "),p.error!="")
-            Sheet {
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Box(Modifier.size(44.dp).background(tint,CircleShape),contentAlignment=Alignment.Center) {
-                        val symbolColor=blue
-                        Canvas(Modifier.size(24.dp)) {
-                            val w=size.width/24
-                            val points=listOf(6 to 7,17 to 17,12 to 22,12 to 2,17 to 7,6 to 17)
-                            points.zipWithNext().forEach { (a,b) -> drawLine(symbolColor,Offset(a.first*w,a.second*w),
-                                Offset(b.first*w,b.second*w),2*w,StrokeCap.Round) }
-                        }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top=8.dp,bottom=24.dp),
+            verticalArrangement=Arrangement.spacedBy(16.dp)) {
+            if (p.status!="" || p.error!="") Note(listOf(p.status,p.error).filter { it!="" }.joinToString(" · "),p.error!="")
+            if (p.results.isNotEmpty()) TestResults(p)
+            Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                Text("Подключение",style=MaterialTheme.typography.headlineSmall,modifier=Modifier.padding(bottom=8.dp).semantics { heading() })
+                VehicleProfile(honda) { honda=it }
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(role=Role.Button,onClick=settings),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Скорость опроса",style=MaterialTheme.typography.titleMedium)
+                        Small(if (honda) "${pace.title} · ${priority.title}" else pace.title)
                     }
-                    Column(Modifier.padding(start=12.dp)) {
-                        Heading("Подключение")
-                        Small("ELM327  ·  Bluetooth Classic")
-                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=blue)
                 }
+                HorizontalDivider(Modifier.padding(vertical=4.dp))
+                Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    Text("ELM327 · Bluetooth Classic",style=MaterialTheme.typography.titleMedium)
+                    Small("Перед подключением закрой Car Scanner.")
+                }
+                if (warning.isNotEmpty()) Note(warning,denied)
                 Box {
-                    OutlinedButton(onClick={ choose() },modifier=Modifier.fillMaxWidth().heightIn(min=58.dp),
-                        shape=RoundedCornerShape(16.dp)) {
-                        Text(device?.name ?: "Выбрать адаптер",Modifier.weight(1f),fontSize=16.sp,color=ink)
-                        if (device!=null) Small("•• "+device.address.takeLast(5))
+                    if (device==null) {
+                        Button(onClick={
+                            when {
+                                denied && !shouldShowRequestPermissionRationale(BLUETOOTH_CONNECT) ->
+                                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        "package:$packageName".toUri()))
+                                warning.isNotEmpty() && !denied -> startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                                else -> choose()
+                            }
+                        }, shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) {
+                            Icon(painterResource(R.drawable.bluetooth),null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(when {
+                                denied -> "Разрешить доступ"
+                                warning.isNotEmpty() -> "Настройки Bluetooth"
+                                else -> "Выбрать адаптер"
+                            })
+                        }
+                    } else OutlinedButton(onClick={ choose() },modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),
+                        shape=MaterialTheme.shapes.medium) {
+                        Text(device.name ?: "ELM327",Modifier.weight(1f),color=ink)
+                        Small("•• "+device.address.takeLast(5))
                         Icon(Icons.Default.ArrowDropDown,null)
                     }
                     DropdownMenu(expanded=menu,onDismissRequest={ menu=false }) {
-                        devices.forEach { d -> DropdownMenuItem(text={ Text((d.name ?: "Bluetooth")+"  •  "+d.address.takeLast(5)) },
+                        devices.forEach { d -> DropdownMenuItem(text={ Text((d.name ?: "Bluetooth")+"  ·  "+d.address.takeLast(5)) },
                             onClick={ address=d.address; menu=false }) }
                     }
                 }
-                if (warning!="") {
-                    Small(warning)
-                    TextButton(onClick={ startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) { Text("Настройки Bluetooth") }
+                if (device!=null) {
+                    Button(onClick={ start("",device.address,honda,false,false,false) },enabled=enabled,
+                        shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) {
+                        Text("Подключиться")
+                    }
+                    TextButton(onClick={ start("",device.address,honda,true,false,false) },enabled=enabled,
+                        modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Проверить связь на стоянке") }
+                    OutlinedButton(onClick={test="speed"},enabled=enabled,modifier=Modifier.fillMaxWidth()) {
+                        Text("Замер скорости · 60 с")
+                    }
+                    if (TripService.checkedAdapter?.first==device.address)
+                        OutlinedButton(onClick={test="can"},enabled=enabled,modifier=Modifier.fillMaxWidth()) {
+                            Text("Проверить пассивный CAN")
+                        }
                 }
-                Small("ПРОФИЛЬ АВТОМОБИЛЯ")
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    listOf("Honda FK2","OBD-II").forEachIndexed { i,label ->
-                        val selected=honda==(i==0)
-                        Surface(onClick={honda=i==0},shape=RoundedCornerShape(14.dp),modifier=Modifier.weight(1f),
-                            color=if (selected) tint else paper) {
-                            Row(Modifier.padding(vertical=13.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
-                                if (selected) Icon(Icons.Default.Check,null,Modifier.size(18.dp),tint=blue)
-                                Text(" $label",color=if (selected) blue else muted,fontWeight=FontWeight.SemiBold)
+            }
+            Column(Modifier.padding(top=12.dp)) {
+                Heading("Без адаптера")
+                Spacer(Modifier.height(4.dp))
+                Small("Встроенные записи с Civic FK2")
+                Spacer(Modifier.height(12.dp))
+                Column(Modifier.fillMaxWidth().background(sheet,MaterialTheme.shapes.large).clip(MaterialTheme.shapes.large)
+                    .padding(horizontal=16.dp)) {
+                    listOf("Стоянка" to "parking.tsv","Манёвры D/R" to "shift.tsv").forEachIndexed { i,(title,file) ->
+                        Row(Modifier.fillMaxWidth().clickable(enabled=enabled,role=Role.Button,onClickLabel="Воспроизвести") {
+                            start(file,"",true,false,false,false)
+                        }.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.size(44.dp).background(tint,CircleShape),contentAlignment=Alignment.Center) {
+                                Icon(Icons.Default.PlayArrow,null,tint=MaterialTheme.colorScheme.onSecondaryContainer)
                             }
+                            Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
+                                Text(title,style=MaterialTheme.typography.titleMedium,color=ink)
+                                Small(if (i==0) "Сцепление и питание TCM" else "Три смены направления")
+                            }
+                            Small(if (i==0) "0:24" else "1:34")
                         }
-                    }
-                }
-                Small(if (honda) "Civic FK2 2007 • двигатель и i-SHIFT" else "Стандартные параметры двигателя")
-                Button(onClick={ if (device==null) choose() else start("",device.address,honda,false) },
-                    modifier=Modifier.fillMaxWidth().height(54.dp)) { Text("Подключиться",fontSize=17.sp) }
-                TextButton(onClick={ if (device==null) choose() else start("",device.address,honda,true) },
-                    modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Проверить связь на стоянке") }
-            }
-            Sheet {
-                Heading("Воспроизведение")
-                Small("Записи с Civic FK2 • без адаптера")
-                listOf("Стоянка" to "parking.tsv","Манёвры D/R" to "shift.tsv").forEachIndexed { i,(title,file) ->
-                    Row(Modifier.fillMaxWidth().clickable { start(file,"",true,false) }.padding(vertical=5.dp),
-                        verticalAlignment=Alignment.CenterVertically) {
-                        Box(Modifier.size(40.dp).background(mint.copy(alpha=.12f),CircleShape),contentAlignment=Alignment.Center) {
-                            Icon(Icons.Default.PlayArrow,"Запустить $title",tint=mint)
-                        }
-                        Column(Modifier.weight(1f).padding(start=12.dp)) {
-                            Text(title,fontWeight=FontWeight.SemiBold,color=ink)
-                            Small(if (i==0) "Сцепление и питание TCM" else "Три переключения вперёд и назад")
-                        }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=muted)
+                        if (i==0) HorizontalDivider(Modifier.padding(start=56.dp))
                     }
                 }
             }
-            Small("Перед подключением закрой Car Scanner. Управляй записью только на стоянке.")
-            Spacer(Modifier.height(6.dp))
+            Small("Управляй записью только на стоянке.")
         }
     }
 }
 
-@Composable fun Small(text: String) = Text(text,color=muted,fontSize=13.sp,lineHeight=18.sp)
-@Composable fun Heading(text: String) = Text(text,fontWeight=FontWeight.Bold,color=ink,fontSize=19.sp,letterSpacing=(-.4).sp)
-@Composable fun Note(s: String,problem: Boolean=false) {
-    Text(s,Modifier.fillMaxWidth().background(if (problem) accent.copy(alpha=.10f) else tint,
-        RoundedCornerShape(14.dp)).padding(12.dp),color=if (problem) accent else blue,fontSize=14.sp)
-}
-@Composable fun Sheet(content: @Composable ColumnScope.()->Unit) {
-    Surface(color=sheet,shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
+@Composable private fun VehicleProfile(honda: Boolean, select: (Boolean)->Unit) {
+    val labels=listOf("Honda FK2","OBD-II")
+    Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Text("Профиль автомобиля",style=MaterialTheme.typography.titleMedium)
+        if (compactText()) {
+            Column(Modifier.selectableGroup()) {
+                labels.forEachIndexed { i,title ->
+                    val selected=honda==(i==0)
+                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).selectable(selected,role=Role.RadioButton,
+                        onClick={ select(i==0) }),verticalAlignment=Alignment.CenterVertically) {
+                        RadioButton(selected,onClick=null)
+                        Text(title,Modifier.padding(start=12.dp))
+                    }
+                }
+            }
+        } else SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            labels.forEachIndexed { i,title ->
+                SegmentedButton(selected=honda==(i==0),onClick={ select(i==0) },
+                    shape=SegmentedButtonDefaults.itemShape(i,labels.size,MaterialTheme.shapes.medium),
+                    modifier=Modifier.heightIn(min=48.dp)) { Text(title) }
+            }
+        }
+        Small(if (honda) "Civic 5D 2007 · двигатель и i-SHIFT" else "Стандартные параметры двигателя")
     }
 }
 
-@Composable private fun Trips(files: List<File>,active: Boolean,play: (File)->Unit,save: (File)->Unit, importing: Boolean, load: ()->Unit) {
+@Composable internal fun keyboardVisible() = WindowInsets.ime.getBottom(LocalDensity.current)>0
+
+@Composable internal fun compactText() = LocalConfiguration.current.screenWidthDp /
+    LocalDensity.current.fontScale < 370f
+
+@Composable fun Small(text: String) = Text(text,color=muted,style=MaterialTheme.typography.bodySmall)
+@Composable fun Heading(text: String) = Text(text,Modifier.semantics { heading() },color=ink,style=MaterialTheme.typography.titleLarge)
+@Composable fun Note(s: String,problem: Boolean=false) {
+    val colors=MaterialTheme.colorScheme
+    Text(s,Modifier.fillMaxWidth().background(if (problem) colors.errorContainer else tint,
+        MaterialTheme.shapes.medium).padding(12.dp).semantics { liveRegion=LiveRegionMode.Polite },
+        color=if (problem) colors.onErrorContainer else colors.onSecondaryContainer,style=MaterialTheme.typography.bodySmall)
+}
+@Composable fun Sheet(content: @Composable ColumnScope.()->Unit) {
+    Surface(color=sheet,shape=MaterialTheme.shapes.large,modifier=Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun Trips(files: List<File>?,active: Boolean,play: (File)->Unit,save: (File)->Unit,
+    importing: Boolean,result: String, load: ()->Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val filtered=files.filter { when(tab) {
+    val filtered=files.orEmpty().filter { when(tab) {
         0 -> it.name.startsWith("FK2-") || it.name.startsWith("OBD-")
         1 -> it.name.startsWith("Replay-")
         else -> it.name.startsWith("ELM-")
     } }
-    LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+    LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=16.dp)) {
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically,
-                horizontalArrangement=Arrangement.SpaceBetween) {
-                Heading("Поездки")
-                TextButton(onClick=load, enabled=!active && !importing) {
-                    Text(if (importing) "Импорт…" else "Импорт CSV")
-                }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween) {
+                Text("Поездки",Modifier.align(Alignment.CenterVertically),style=MaterialTheme.typography.headlineSmall)
+                TextButton(onClick=load,enabled=!active && !importing && files!=null) { Text("Импорт CSV") }
             }
         }
         item {
-            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 listOf("Машина","Повторы","ELM").forEachIndexed { i,title ->
-                    FilterChip(selected=tab==i,onClick={tab=i},label={Text(title)})
+                    FilterChip(selected=tab==i,onClick={tab=i},label={Text(title,style=MaterialTheme.typography.labelMedium)},modifier=Modifier.heightIn(min=48.dp))
                 }
             }
         }
-        if (filtered.isEmpty()) item { Note(if (tab==2) "Здесь будут журналы проверки и подключения." else "Завершённые записи появятся здесь.") }
-        if (active) item { Small("Для просмотра заверши текущий сеанс.") }
+        if (result.isNotEmpty()) item { Note(result,'\n' in result) }
+        if (files==null) item { Small("Загрузка записей…") }
+        else if (filtered.isEmpty() && !importing) item {
+            Column(Modifier.padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Heading(listOf("Поездок пока нет","Нет записей повтора","Нет журналов ELM")[tab])
+                Small(when(tab) {
+                    0 -> "Подключи адаптер и нажми «Записать» на панели или импортируй CSV с телефона."
+                    1 -> "Открой меню плеера и выбери «Записать фрагмент». После остановки он появится здесь."
+                    else -> "Проверь связь с адаптером на стоянке. Здесь появится журнал обмена с ELM327."
+                })
+            }
+        }
+        if (active) item { Small("Для просмотра и импорта заверши текущий сеанс.") }
         items(filtered) { f ->
             Sheet {
                 Text(java.text.SimpleDateFormat("dd MMMM yyyy  ·  HH:mm:ss",java.util.Locale.forLanguageTag("ru")).format(java.util.Date(f.lastModified())),
-                    fontWeight=FontWeight.Bold)
-                Small(f.name.substringBefore('-')+"  •  "+(f.length()/1024)+" КБ"+
-                    if ("recovered" in f.name) " • восстановлено" else "")
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if (tab!=2) OutlinedButton(onClick={play(f)},enabled=!active && !importing) { Text("Просмотр") }
-                    Button(onClick={save(f)}) { Text("Экспорт CSV") }
+                    style=MaterialTheme.typography.titleMedium)
+                Small(f.name.substringBefore('-')+"  ·  "+(f.length()/1024)+" КБ"+
+                    if ("recovered" in f.name) " · восстановлено" else "")
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    if (tab!=2) Button(onClick={play(f)},enabled=!active && !importing) { Text("Просмотр") }
+                    OutlinedButton(onClick={save(f)}) { Text("Экспорт CSV") }
                 }
             }
         }

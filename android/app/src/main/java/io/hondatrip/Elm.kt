@@ -103,6 +103,38 @@ class Wire(private val input: InputStream, private val output: OutputStream,
         return partial
     }
 
+    // Fixed ELM monitor command only. A space interrupts ATMA without repeating it
+    // if the adapter already stopped. Drain through the prompt before any next AT.
+    internal fun monitor(ms: Long, line: (String)->Unit) {
+        val buffer=ByteArray(512)
+        val row=StringBuilder()
+        deadline(ms+2500) {
+            output.write("ATMA\r".toByteArray(Charsets.US_ASCII))
+            output.flush()
+            val stop=timer.schedule({
+                runCatching { output.write(32); output.flush() }
+            },ms,TimeUnit.MILLISECONDS)
+            try {
+                var prompt=false
+                while (!prompt) {
+                    val n=input.read(buffer)
+                    if (n<0) throw IOException("Обрыв Bluetooth")
+                    for (i in 0 until n) {
+                        val c=buffer[i].toInt().toChar()
+                        if (c=='\r' || c=='\n' || c=='>') {
+                            if (row.isNotEmpty()) line(row.toString().trim())
+                            row.clear()
+                            if (c=='>') { prompt=true; break }
+                        } else {
+                            if (row.length>=128) throw IOException("Некорректная строка CAN")
+                            row.append(c)
+                        }
+                    }
+                }
+            } finally { stop.cancel(false) }
+        }
+    }
+
     override fun close() {
         timer.shutdownNow()
         socket.close()

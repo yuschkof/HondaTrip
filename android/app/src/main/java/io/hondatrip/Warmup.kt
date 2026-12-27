@@ -126,5 +126,5 @@ class ThermalSnapshot internal constructor(private val meters: Map<String,Meter>
     }
 }
 
-internal fun Panel.warmup(now: Long) = thermal?.display(if (paused) 0 else (now-refreshed).coerceAtLeast(0))
+internal fun Panel.warmup(now: Long) = thermal?.display(if (replay) sampleAge else if (paused) 0 else (now-refreshed).coerceAtLeast(0))
     ?: Warmup(Heat.NO_DATA,null,null,"Ждём данные двигателя")

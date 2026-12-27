@@ -10,6 +10,7 @@ import java.io.Closeable
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 fun now() = SystemClock.elapsedRealtime()
@@ -22,7 +23,10 @@ data class Panel(
     val values: Map<String,Meter> = emptyMap(), val rates: Map<String,String> = emptyMap(),
     val plots: Map<String,List<Point>> = emptyMap(), val failures: Map<String,String> = emptyMap(),
     val paused: Boolean=false, val speed: Int=1, val honda: Boolean=false, val position: String="", val refreshed: Long=0,
-    val thermal: ThermalSnapshot?=null, val intervals: Map<String,Long> = emptyMap(), val pairMs: Long?=null
+    val thermal: ThermalSnapshot?=null, val intervals: Map<String,Long> = emptyMap(), val pairMs: Long?=null,
+    val elapsedMs: Long=0, val durationMs: Long=0, val seeking: Boolean=false, val sampleAge: Long=0,
+    val marks: List<ShiftMark> = emptyList(), val indexing: Boolean=false, val indexFailed: Boolean=false,
+    val testing: Boolean=false, val testMs: Long=0, val results: List<GroupResult> = emptyList()
 )
 
 class TripService : Service() {
@@ -30,6 +34,8 @@ class TripService : Service() {
         @Volatile var panel = Panel()
             private set
         @Volatile var instance: TripService? = null
+            private set
+        @Volatile var checkedAdapter: Pair<String,String>?=null
             private set
     }
     @Volatile private var socket: Closeable? = null
@@ -47,7 +53,13 @@ class TripService : Service() {
     private val intervals=mutableMapOf<String,Long>()
     private val lastReply=mutableMapOf<String,Long>()
     private var pairMs: Long?=null
-    private val monitor = ThermalMonitor()
+    private var monitor = ThermalMonitor()
+    private val requestedTime=AtomicLong(-1)
+    private var elapsedMs=0L
+    private var durationMs=0L
+    private var replayTime=0L
+    private var lastThermalTime=0L
+    private var seeking=false
     private var thermal: ThermalSnapshot?=null
     private var total = 0
     private var checking = true
@@ -59,13 +71,23 @@ class TripService : Service() {
     private var honda = false
     private var elm = false
     private var probe = false
+    private var benchmark=false
+    private var passive=false
+    private var test: PollTest?=null
+    @Volatile private var marks=emptyList<ShiftMark>()
+    @Volatile private var indexing=false
+    @Volatile private var indexFailed=false
     private val profile get() = if (honda) decoder.profile else "obd-ii@1"
     private val directory get() = File(filesDir,"trips").apply { mkdirs() }
 
     fun record(start: Boolean) { actions.add(start) }
+    fun seek(ms: Long) {
+        if (panel.replay && !panel.recording) requestedTime.set(ms.coerceIn(0,panel.durationMs))
+    }
     fun disconnect() {
         running=false
-        runCatching { socket?.close() }
+        // Let a running ATMA receive its timed stop character before closing RFCOMM.
+        if (!passive) runCatching { socket?.close() }
     }
     override fun onBind(intent: Intent?) = null
     override fun onDestroy() {
@@ -90,6 +112,8 @@ class TripService : Service() {
         replay = source.isNotEmpty()
         honda = if (replay) !source.startsWith("OBD-") else intent.getBooleanExtra("honda",true)
         probe = intent.getBooleanExtra("probe",false)
+        benchmark=!replay && intent.getBooleanExtra("benchmark",false)
+        passive=!replay && intent.getBooleanExtra("passive",false)
         running=true
         instance=this
         status = if (replay) "Загрузка фрагмента" else "Подключение Bluetooth"
@@ -116,6 +140,7 @@ class TripService : Service() {
                     wake.release()
                 }
                 if (!running) status="Отключено"
+                else if (benchmark) status="Замер завершён · $status"
                 else if (probe) {
                     val gotRobot=rates.keys.any { it.startsWith("24") }
                     val gotFi=rates.keys.any { it.startsWith("26") }
@@ -139,7 +164,8 @@ class TripService : Service() {
                 journal=null
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
-                panel=Panel(status=status,error=error,issues=errors,count=total)
+                panel=Panel(status=status,error=error,issues=errors,count=total,
+                    testMs=test?.let { now()-it.start } ?: 0,results=test?.results().orEmpty())
             }
         }
         return START_NOT_STICKY
@@ -149,25 +175,44 @@ class TripService : Service() {
     private fun connect(address: String) {
         val bt = getSystemService(BluetoothManager::class.java).adapter ?: error("Нет Bluetooth Classic")
         val device = bt.getRemoteDevice(address)
-        diagnostic=Journal(directory,"ELM",profile,emptyList(),now())
+        if (!passive) diagnostic=Journal(directory,"ELM",profile,emptyList(),now())
+        if (probe) checkedAdapter=null
         val spp = UUID.fromString("00001101-0000-1000-8000-00805f9b34fb")
         val port = device.createRfcommSocketToServiceRecord(spp)
         socket=port
         if (!running) return
         Wire(port.inputStream,port.outputStream,port).use { wire ->
             wire.deadline(12000) { port.connect() }
-            val pace = Pace.valueOf(getSharedPreferences("display",MODE_PRIVATE).getString("pace",null) ?: Pace.NORMAL.name)
-            Polling(decoder,honda,wire,::now,::accept,{
+            if (!running) return
+            if (passive) {
+                val protocol=checkNotNull(checkedAdapter?.takeIf { it.first==address }?.second) {
+                    "Сначала проверь связь с этим адаптером"
+                }
+                status=listenCan(wire,protocol,{running}) { status=it; publish() }
+                return
+            }
+            val prefs=getSharedPreferences("display",MODE_PRIVATE)
+            val pace=Pace.valueOf(prefs.getString("pace",null) ?: Pace.NORMAL.name)
+            val priority=Priority.from(prefs.getString("priority",null))
+            val poll=Polling(decoder,honda,wire,::now,::accept,{
                 status=it
                 publish()
-            },pace).run(probe, onReady={ checking=false }) { handleActions(); running }
+            },pace,priority)
+            poll.run(probe, onReady={
+                checking=false
+                if (benchmark) test=PollTest(now())
+            }) {
+                if (!benchmark) handleActions()
+                running && (test?.let { now()-it.start<TEST_MS } ?: true)
+            }
+            if (probe && running) checkedAdapter=address to poll.canProtocol
         }
     }
 
     private fun handleActions() {
         while (true) {
             val start = actions.poll() ?: break
-            if (start && journal==null && total>0) {
+            if (start && !seeking && journal==null && total>0) {
                 val kind = if (replay) "Replay" else if (honda) "FK2" else "OBD"
                 journal=Journal(directory,kind,profile,decoder.columns,now())
             } else if (!start) {
@@ -182,53 +227,96 @@ class TripService : Service() {
     private fun play(source: String) {
         val csv = source.endsWith(".csv")
         require(source==File(source).name)
-        val input = if (csv) File(directory,source).inputStream() else assets.open(source)
         status = when (source) {
             "parking.tsv" -> "Стоянка • двигатель и коробка"
             "shift.tsv" -> "Манёвры • три смены D/R"
             else -> "Просмотр • "+source.removeSuffix(".csv")
         }
-        var prev: Long? = null
-        input.bufferedReader().useLines { lines ->
-            for (line in lines.drop(if (csv) 1 else 0)) {
-                if (!running) return
-                val a = Archive.parse(line,csv)
-                val ms=a.received.toEpochMilli()
-                var wait=ms-(prev ?: ms)
-                prev=ms
-                var tick=now()
-                while (running && (wait>0 || paused)) {
-                    handleActions()
-                    if (paused!=panel.paused || speed!=panel.speed || journal?.let { (now()-it.since)/1000 != panel.seconds }==true) publish()
-                    Thread.sleep(25)
-                    val t=now()
-                    if (!paused) wait-=(t-tick)*speed
-                    tick=t
+        fun open()=if (csv) File(directory,source).inputStream() else assets.open(source)
+        ReplayCursor(csv,::open).use { cursor ->
+            durationMs=cursor.duration
+            if (honda) {
+                indexing=true
+                thread(name="ShiftMarks") {
+                    try { marks=shiftMarks(open(),csv,cursor.start,decoder) { running } }
+                    catch (_: Exception) { indexFailed=true }
+                    finally { indexing=false }
                 }
-                if (!running) return
+            }
+            var tick=now()
+            var lastUpdate=tick
+            while (running) {
                 handleActions()
-                val d=if (a.status=="OK") decoder.decode(a.rx,a.payload) else null
-                val q=a.request.ifEmpty {
-                    val ids=d?.groups.orEmpty()
-                    if (a.payload.startsWith("62")) "22"+ids.joinToString("") else "01"+ids.joinToString("") { it.drop(2) }
+                val target=requestedTime.getAndSet(-1)
+                val jump=target>=0 && journal==null
+                val wall=now()
+                if (jump) {
+                    seeking=true
+                    elapsedMs=target
+                    publish()
+                } else if (!paused) elapsedMs+=(wall-tick)*speed
+                tick=wall
+                replayTime=cursor.start+elapsedMs
+                cursor.advance(elapsedMs,::resetReplay,{ running && requestedTime.get()<0 }) { a ->
+                    val d=if (a.status=="OK") decoder.decode(a.rx,a.payload) else null
+                    val q=a.request.ifEmpty {
+                        val ids=d?.groups.orEmpty()
+                        if (a.payload.startsWith("62")) "22"+ids.joinToString("") else "01"+ids.joinToString("") { it.drop(2) }
+                    }
+                    val time=now()
+                    position=a.received.toString().substring(11,19)+" UTC"
+                    accept(Sample(a.sent,a.received,time-(a.received.toEpochMilli()-a.sent.toEpochMilli()).coerceAtLeast(0),time,
+                        if (a.rx.isEmpty()) "" else physical(a.rx).tx,a.rx,q,a.payload,"",a.status,d))
                 }
-                val time=now()
-                position=a.received.toString().substring(11,19)+" UTC"
-                accept(Sample(a.sent,a.received,time-(ms-a.sent.toEpochMilli()).coerceAtLeast(0),time,
-                    if (a.rx.isEmpty()) "" else physical(a.rx).tx,a.rx,q,a.payload,"",a.status,d))
+                if (!running) return
+                if (requestedTime.get()>=0) continue
+                if (jump) {
+                    tick=now()
+                    seeking=false
+                    if (cursor.finished) paused=true
+                }
+                if (cursor.finished && !paused) break
+                if (jump || !panel.ready || paused!=panel.paused || speed!=panel.speed || panel.indexing!=indexing ||
+                    (!paused && wall-lastUpdate>=125) || journal?.let { (wall-it.since)/1000!=panel.seconds }==true) {
+                    publish()
+                    lastUpdate=wall
+                }
+                Thread.sleep(25)
             }
         }
         status="Фрагмент завершён • $total ответов"
     }
 
+    private fun resetReplay() {
+        values.clear()
+        rates.clear()
+        plots.clear()
+        failures.clear()
+        intervals.clear()
+        lastReply.clear()
+        pairMs=null
+        monitor=ThermalMonitor()
+        thermal=null
+        errors=0
+        error=""
+        total=0
+        position=""
+        elm=false
+    }
+
     private fun accept(s: Sample) {
         diagnostic?.append(s)
+        test?.accept(s)
+        if (benchmark && s.data?.values?.any { (key,v) ->
+                key in listOf("speed_kmh","FI_VSP") && (v.toDoubleOrNull() ?: 0.0)>0
+            }==true) error("Замер остановлен · автомобиль движется")
         if (s.request.startsWith("AT")) {
             if (s.request=="ATE0" && s.status=="OK") elm=true
             return
         }
         if (s.request!="0100" && s.start >= (journal?.since ?: Long.MAX_VALUE)) journal?.append(s)
-        val thermalTime = if (replay) s.received.toEpochMilli() else s.end
+        val sampleTime = if (replay) s.received.toEpochMilli() else s.end
+        lastThermalTime=sampleTime
         if (s.data==null && s.status!="OK") {
             errors++
             val key=s.request.removePrefix("22")
@@ -236,39 +324,44 @@ class TripService : Service() {
             error="$key • ${s.status}"
             val bad=decoder.fields.filter { it.group==key }.map { it.key }
             bad.forEach { values.remove(it) }
-            thermal=monitor.accept(emptyMap(),thermalTime,bad)
+            thermal=monitor.accept(emptyMap(),sampleTime,bad)
             if (key=="2490") listOf("request_code","actual_code","gear_estimate","lever").forEach { values.remove(it) }
         }
         s.data?.let { data ->
             total++
-            thermal=monitor.accept(data.values,thermalTime)
+            thermal=monitor.accept(data.values,sampleTime)
             for (group in data.groups) {
-                lastReply.put(group,s.end)?.let { intervals[group]=s.end-it }
-                if (group=="2610") pairMs=lastReply["2480"]?.let { s.end-it }
+                lastReply.put(group,sampleTime)?.let { intervals[group]=sampleTime-it }
+                if (group=="2610") pairMs=lastReply["2480"]?.let { sampleTime-it }
                 failures.remove(group)
-                rates.getOrPut(group) { mutableListOf() }.add(s.end)
+                val times=rates.getOrPut(group) { mutableListOf() }
+                times.add(sampleTime)
+                if (seeking) times.removeAll { it<sampleTime-10000 }
             }
             for ((key,value) in data.values) {
-                values[key]=Meter(value,s.end)
+                values[key]=Meter(value,sampleTime)
                 if (key in listOf("TCM_CLTPOSRQ","TCM_CLTPOSACT","TCM_NEW","ECM_rpm","FI_NE","TCM_ECLAMT","speed_kmh")) {
                     val points=plots.getOrPut(key) { mutableListOf() }
-                    points.add(Point(s.end,value.toDouble()))
-                    while (points.size>300 || points.first().time < s.end-30000) points.removeAt(0)
+                    points.add(Point(sampleTime,value.toDouble()))
+                    while (points.size>300 || points.first().time < sampleTime-30000) points.removeAt(0)
                 }
             }
         }
-        publish()
+        if (!replay) publish()
     }
 
     private fun publish() {
-        val t=now()
+        val t=if (replay) replayTime else now()
         val hz=rates.mapValues { (_,times) ->
             times.removeAll { it < t-10000 }
             if (times.size<2 || t-times.last()>3000 || times.first()==times.last()) "—"
             else displayNumber(((times.size-1)*1000.0/(times.last()-times.first())).toString())
         }
-        panel=Panel(true,replay,total>0 && !probe && (replay || !checking),journal!=null,journal?.let { (t-it.since)/1000 } ?: 0,
+        val ready=if (replay) position.isNotEmpty() else total>0 && !probe && !checking && !benchmark
+        panel=Panel(true,replay,ready,journal!=null,journal?.let { (now()-it.since)/1000 } ?: 0,
             journal?.count ?: total,status,error,errors,elm,values.toMap(),hz,plots.mapValues { it.value.toList() },
-            failures.toMap(),paused,speed,honda,position,t,thermal,intervals.toMap(),pairMs)
+            failures.toMap(),paused,speed,honda,position,t,thermal,intervals.toMap(),pairMs,
+            elapsedMs,durationMs,seeking,if (replay) (t-lastThermalTime).coerceAtLeast(0) else 0,
+            marks,indexing,indexFailed,benchmark,test?.let { t-it.start } ?: 0,test?.results().orEmpty())
     }
 }

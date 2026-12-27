@@ -13,7 +13,8 @@ flowchart TD
     P -->|запрос| W["Wire · Bluetooth SPP"]
     W -->|ответ ELM327| E["Elm.parse · ISO-TP"]
     E -->|полезные данные| D["Decoder"]
-    S -->|play| A["Archive.parse · TSV или CSV"]
+    S -->|play| R["ReplayCursor · позиция повтора"]
+    R --> A["Archive.parse · TSV или CSV"]
     A -->|записанный ответ| D
     D -->|показания| T["TripService.accept · Sample"]
     P -->|команды AT и ошибки| T
@@ -29,6 +30,9 @@ flowchart TD
 
 ### Живой опрос
 
+В режиме замера [PollTest](../android/app/src/main/java/io/hondatrip/PollTest.kt) собирает статистику после инициализации в течение минуты. Отдельный [CanCheck](../android/app/src/main/java/io/hondatrip/CanCheck.kt) использует подтверждённую скорость шины для того же адаптера в текущем процессе. Приём ATMA исключает одновременный диагностический опрос. В память попадают счётчики идентификаторов, содержимое кадров в журнал не пишется.
+
+
 1. [Polling](../android/app/src/main/java/io/hondatrip/Polling.kt) настраивает ELM, определяет CAN и поддерживаемые PID. Группы Honda доступны в профиле FK2 при 29-битной адресации. [Список команд и условия перехода на OBD-II](../README.md#elm327).
 2. [Cadence](../android/app/src/main/java/io/hondatrip/Cadence.kt) задаёт план и паузы. `Rotation` в [Decoder.kt](../android/app/src/main/java/io/hondatrip/Decoder.kt) пропускает отключённые запросы. Сервис собирает время между ответами групп по отдельности.
 3. Для каждого диагностического запроса проверяется `allowed`. [Wire и Elm](../android/app/src/main/java/io/hondatrip/Elm.kt) обмениваются строками с адаптером, собирают кадры ISO-TP и проверяют адрес. Декодер сверяет ответ с запросом, для Honda проверяет маску и преобразует байты в значения.
@@ -36,10 +40,11 @@ flowchart TD
 
 ### Панель и время
 
-`TripService.publish()` создаёт снимок `Panel`. Compose читает его примерно каждые 250 мс. Этот интервал не определяет частоту запросов ELM. [Dashboard](../android/app/src/main/java/io/hondatrip/Dashboard.kt) и [Instrument](../android/app/src/main/java/io/hondatrip/Instrument.kt) рисуют панель, [Sensors](../android/app/src/main/java/io/hondatrip/Sensors.kt) использует [SensorCatalog](../android/app/src/main/java/io/hondatrip/SensorCatalog.kt) для группировки и поиска. В `SharedPreferences("display")` хранятся тема, темп опроса и [раскладка блоков](../android/app/src/main/java/io/hondatrip/LayoutEditor.kt).
+`TripService.publish()` создаёт снимок `Panel`. Compose читает его примерно каждые 100 мс на активной панели и 250 мс в остальных случаях. Этот интервал не определяет частоту запросов ELM. [Dashboard](../android/app/src/main/java/io/hondatrip/Dashboard.kt) и [Instrument](../android/app/src/main/java/io/hondatrip/Instrument.kt) рисуют панель, [Sensors](../android/app/src/main/java/io/hondatrip/Sensors.kt) использует [SensorCatalog](../android/app/src/main/java/io/hondatrip/SensorCatalog.kt) для группировки и поиска. В `SharedPreferences("display")` хранятся тема, темп, приоритет опроса и [раскладка блоков](../android/app/src/main/java/io/hondatrip/LayoutEditor.kt).
 
 - В живом сеансе задержки измеряются по монотонным часам. Для сопоставления с другими записями сохраняется UTC. Разница между ответами `2480` и `2610` не измеряет длительность переключения.
-- В повторе `Archive.parse` читает время и ответ из файла. Частоты и графики зависят от темпа повтора. [ThermalMonitor](../android/app/src/main/java/io/hondatrip/Warmup.kt) получает время исходных ответов. Перерисовка не добавляет новых замеров.
+- Для меток передач отдельный поток читает архив до конца или до 5000 меток без изменения показаний. В повторе [ReplayCursor](../android/app/src/main/java/io/hondatrip/Replay.kt) читает строки до выбранного момента включительно. График, частоты, возраст показаний и [ThermalMonitor](../android/app/src/main/java/io/hondatrip/Warmup.kt) используют время исходных ответов. Скорость меняет только продвижение по записи.
+- При переходе вперёд сервис обрабатывает пропущенные ответы без задержек. При переходе назад он очищает состояние повтора и восстанавливает его с начала файла. Так сохраняется история прогрева и ошибок без загрузки всего CSV в память. Пока пишется фрагмент, сервис блокирует перемотку, чтобы сохранить порядок ответов.
 
 ### Хранение и импорт
 

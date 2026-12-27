@@ -2,7 +2,8 @@ package io.hondatrip
 
 import android.app.Activity
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
@@ -13,6 +14,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
@@ -22,8 +26,19 @@ val muted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 val accent @Composable get() = MaterialTheme.colorScheme.error
 val paper @Composable get() = MaterialTheme.colorScheme.background
 val sheet @Composable get() = MaterialTheme.colorScheme.surface
-val tint @Composable get() = blue.copy(alpha=.11f)
-val mint @Composable get() = if (paper.luminance() < .45f) Color(0xFF6CE6CB) else Color(0xFF007567)
+val tint @Composable get() = MaterialTheme.colorScheme.secondaryContainer
+val mint @Composable get() = if (paper.luminance() < .45f) Color(0xFF65E0CF) else Color(0xFF006F69)
+
+private val typography = Typography(
+    headlineSmall=TextStyle(fontSize=24.sp,lineHeight=30.sp,fontWeight=FontWeight.Bold,letterSpacing=(-.6).sp),
+    titleLarge=TextStyle(fontSize=20.sp,lineHeight=26.sp,fontWeight=FontWeight.Bold,letterSpacing=(-.4).sp),
+    titleMedium=TextStyle(fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold),
+    bodySmall=TextStyle(fontSize=14.sp,lineHeight=20.sp),
+    labelLarge=TextStyle(fontSize=15.sp,lineHeight=20.sp,fontWeight=FontWeight.SemiBold)
+)
+private val shapes = Shapes(
+    small=RoundedCornerShape(10.dp), medium=RoundedCornerShape(14.dp), large=RoundedCornerShape(20.dp)
+)
 
 internal enum class Mode(val title: String) {
     SYSTEM("Как на устройстве"), LIGHT("Светлая"), DARK("Тёмная")
@@ -40,15 +55,15 @@ internal enum class Mode(val title: String) {
         dynamic && Build.VERSION.SDK_INT >= 31 ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> darkColorScheme(
-            primary=Color(0xFFFFAAC9), onPrimary=Color(0xFF590128), background=Color(0xFF131216),
-            surface=Color(0xFF211F25), onSurface=Color(0xFFF8F1F4), onSurfaceVariant=Color(0xFFC6BBC3),
-            outlineVariant=Color(0xFF433C45), secondaryContainer=Color(0xFF57233D),
-            onSecondaryContainer=Color(0xFFFFC4DA))
+            primary=Color(0xFFFF94B8), onPrimary=Color(0xFF530023), background=Color(0xFF101218),
+            surface=Color(0xFF1C2029), onSurface=Color(0xFFF6F7FA), onSurfaceVariant=Color(0xFFB8BFCD),
+            surfaceContainerHigh=Color(0xFF262B35), outlineVariant=Color(0xFF383F4C),
+            secondaryContainer=Color(0xFF58263E), onSecondaryContainer=Color(0xFFFFC6D9))
         else -> lightColorScheme(
-            primary=Color(0xFFAD1959), onPrimary=Color.White, background=Color(0xFFF6F4F7),
-            surface=Color.White, onSurface=Color(0xFF211D24), onSurfaceVariant=Color(0xFF685F6B),
-            outlineVariant=Color(0xFFE8E2E8), secondaryContainer=Color(0xFFFFD9E8),
-            onSecondaryContainer=Color(0xFF8D1348))
+            primary=Color(0xFFB91252), onPrimary=Color.White, background=Color(0xFFF3F5F8),
+            surface=Color.White, onSurface=Color(0xFF161B25), onSurfaceVariant=Color(0xFF525D70),
+            surfaceContainerHigh=Color(0xFFF1F3F7), outlineVariant=Color(0xFFDDE1E8),
+            secondaryContainer=Color(0xFFFFDFEA), onSecondaryContainer=Color(0xFF8C0A3D))
     }
     SideEffect {
         val window=(context as Activity).window
@@ -57,12 +72,12 @@ internal enum class Mode(val title: String) {
             isAppearanceLightNavigationBars = !dark
         }
     }
-    MaterialTheme(colorScheme=colors,content=content)
+    MaterialTheme(colorScheme=colors,typography=typography,shapes=shapes,content=content)
 }
 
 @Composable internal fun Appearance(mode: Mode, dynamic: Boolean, change: (Mode,Boolean)->Unit, close: ()->Unit) {
     AlertDialog(onDismissRequest=close, title={ Text("Оформление") }, text={
-        Column {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             Mode.entries.forEach { option ->
                 Row(Modifier.fillMaxWidth().heightIn(min=52.dp).selectable(mode==option,role=Role.RadioButton,
                     onClick={ change(option,dynamic) }),verticalAlignment=Alignment.CenterVertically) {

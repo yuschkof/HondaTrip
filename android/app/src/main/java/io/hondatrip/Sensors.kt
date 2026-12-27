@@ -1,6 +1,9 @@
 package io.hondatrip
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -24,15 +26,18 @@ import androidx.compose.ui.unit.sp
     // Keep each tab's filter and scroll position independent.
     val state = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     Column(Modifier.fillMaxSize()) {
-        if (honda) {
-            TabRow(selectedTabIndex = if (box) 1 else 0, containerColor = paper, contentColor = blue) {
-                listOf("Двигатель", "Коробка").forEachIndexed { i, title ->
-                    Tab(selected = box == (i == 1), onClick = { box = i == 1 },
-                        text = { Text(title, fontWeight = FontWeight.SemiBold) },
-                        unselectedContentColor = muted)
+        if (!keyboardVisible()) {
+            if (honda) {
+                TabRow(selectedTabIndex = if (box) 1 else 0, containerColor = paper, contentColor = blue) {
+                    listOf(if (compactText()) "Мотор" else "Двигатель", "Коробка").forEachIndexed { i, title ->
+                        Tab(selected = box == (i == 1), onClick = { box = i == 1 },
+                            unselectedContentColor = muted) {
+                            Text(title,Modifier.padding(vertical=14.dp),style=MaterialTheme.typography.titleMedium)
+                        }
+                    }
                 }
-            }
-        } else Heading("Двигатель · OBD-II")
+            } else Heading("Двигатель · OBD-II")
+        }
         state.SaveableStateProvider(if (!honda) "obd" else if (box) "box" else "engine") {
             SensorList(catalog, p, time, honda, honda && box)
         }
@@ -49,29 +54,31 @@ import androidx.compose.ui.unit.sp
             (!p.active || f.key in p.values || f.group in p.failures || f.group in p.rates)
     }.groupBy { it.section }.toSortedMap()
     OutlinedTextField(value = query, onValueChange = { query = it },
-        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).semantics { contentDescription="Поиск датчика" },
         leadingIcon = { Icon(Icons.Default.Search, null) },
         trailingIcon = if (query.isEmpty()) null else ({
             IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Очистить поиск") }
         }),
-        placeholder = { Text(if (box) "Сцепление, передача, код" else "Обороты, масло, код", fontSize = 15.sp) },
+        placeholder = { Text(if (compactText()) "Поиск" else "Название или код") },
         singleLine = true, shape = RoundedCornerShape(16.dp))
     val searching = query.isNotBlank()
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(query) {
-        if (searching) listState.scrollToItem(0)
+        listState.scrollToItem(0)
     }
-    LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(5.dp),
+    LazyColumn(state = listState, modifier=Modifier.imePadding(),
         contentPadding = PaddingValues(bottom = 16.dp)) {
-        if (!p.active) item {
-            Small("Справочник датчиков. Для показаний подключись к машине или запусти повтор.")
+        if (!p.active && !searching) item {
+            Small("Для показаний подключись к машине или запусти повтор на панели.")
         }
         if (groups.isEmpty()) item {
+            if (!p.ready && p.active && !searching) LinearProgressIndicator(Modifier.fillMaxWidth())
             Note(when {
                 searching -> "В этом разделе ничего не найдено. Проверь название или код датчика."
                 box -> "Пока нет данных от i-SHIFT."
                 else -> "Пока нет данных двигателя."
             })
+            if (searching) TextButton(onClick={ query="" }) { Text("Сбросить поиск") }
         }
         groups.forEach { (section, rows) ->
             val expanded = searching || section.name in opened
@@ -93,7 +100,7 @@ import androidx.compose.ui.unit.sp
             }
             if (expanded) items(rows, key = { it.field.key }) { sensor ->
                 val key = sensor.field.key
-                SensorRow(sensor, p, time, detail == key || searching) {
+                SensorRow(sensor, p, time, if (searching) detail != key else detail == key) {
                     detail = if (detail == key) "" else key
                 }
             }
@@ -106,26 +113,31 @@ import androidx.compose.ui.unit.sp
     val meter = p.values[f.key]
     val age = meter?.let { ((if (p.paused) p.refreshed else time) - it.time).coerceAtLeast(0) }
     val stale = age == null || age >= 4000
-    Surface(onClick = toggle, shape = RoundedCornerShape(14.dp), color = sheet) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(sensor.title, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 20.sp, color = ink)
-                Column(Modifier.widthIn(max = 132.dp), horizontalAlignment = Alignment.End) {
-                    val reading = meter?.let { sensorValue(it.value) }.orEmpty()
-                    val unit = if (sensor.unit.isBlank()) "" else " ${sensor.unit}"
-                    Text(if (meter == null) "—" else reading + unit, fontWeight = FontWeight.Bold,
-                        color = if (stale) muted else ink, fontSize = 16.sp)
-                    if (age != null) Text(if (age < 1000) "только что" else "${age / 1000} с назад",
-                        fontSize = 12.sp, color = if (stale) muted else mint)
-                }
-            }
-            if (details || f.group in p.failures) {
-                Spacer(Modifier.height(5.dp))
-                val rate = p.rates[f.group]?.takeUnless { it == "—" }?.let { " · $it Гц" }.orEmpty()
-                Small("${f.key} · ${f.group}$rate")
-                p.intervals[f.group]?.let { Small("Последний интервал  ·  $it мс") }
-                p.failures[f.group]?.let { Text(it, color = accent, fontSize = 13.sp) }
-            }
+    val reading = meter?.let { sensorValue(it.value) }.orEmpty()
+    val unit = if (sensor.unit.isBlank()) "" else " ${sensor.unit}"
+    val value = if (meter == null) "—" else reading + unit
+    val stacked = compactText() || value.length > 14
+    Column(Modifier.fillMaxWidth().background(sheet).clickable(
+        onClickLabel=if (details) "Скрыть сведения" else "Показать сведения",onClick=toggle
+    ).padding(horizontal=14.dp).heightIn(min=56.dp),verticalArrangement=Arrangement.Center) {
+        Row(Modifier.fillMaxWidth().padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text(sensor.title, Modifier.weight(1f), style=MaterialTheme.typography.bodyLarge,color=ink)
+            if (!stacked) Text(value,style=MaterialTheme.typography.titleMedium,color=if (stale) muted else ink)
         }
+        if (stacked) Text(value,Modifier.padding(bottom=10.dp),style=MaterialTheme.typography.titleMedium,
+            color=if (stale) muted else ink)
+        if (age!=null && (stale || details)) {
+            Text(if (age<1000) "Только что" else "${age/1000} с назад",
+                Modifier.padding(bottom=8.dp),style=MaterialTheme.typography.labelMedium,color=if (stale) muted else mint)
+        }
+        if (details || f.group in p.failures) {
+            val rate = p.rates[f.group]?.takeUnless { it == "—" }?.let { " · $it Гц" }.orEmpty()
+            Small("${f.key} · ${f.group}$rate")
+            p.intervals[f.group]?.let { Small("Последний интервал · $it мс") }
+            p.failures[f.group]?.let { Text(it,color=accent,style=MaterialTheme.typography.bodySmall) }
+            Spacer(Modifier.height(12.dp))
+        }
+        HorizontalDivider()
     }
 }
