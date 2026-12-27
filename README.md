@@ -99,6 +99,8 @@ Honda Civic 5D FK2 · Android 8+ · Bluetooth Classic ELM327</p>
 
 ## Разработка и данные
 
+[Руководство разработчика](docs/DEVELOPMENT.md) · [Архитектура](docs/ARCHITECTURE.md) · [Состояние проекта](docs/PROJECT_STATE.md) · [Инструкции для агентов](AGENTS.md)
+
 | Каталог | Содержимое |
 | --- | --- |
 | [android](android/README.md) | Сборка, настройка панели, прогрев и формат CSV |
