@@ -37,6 +37,24 @@ class VerifyApk {
         return hashes;
     }
 
+    // apksigner derives the JAR signature name from the key alias. Only exclude
+    // one complete set added by signing, never other META-INF files.
+    static void compareContents(Map<String,String> signed, Map<String,String> unsigned) {
+        var contents = new HashMap<>(signed);
+        var blocks = contents.keySet().stream()
+            .filter(name -> name.matches("META-INF/[A-Z0-9_-]{1,8}\\.(RSA|DSA|EC)"))
+            .toList();
+        if (blocks.size() == 1) {
+            String block = blocks.get(0);
+            String sf = block.substring(0, block.lastIndexOf('.')) + ".SF";
+            var signature = Set.of(block, sf, "META-INF/MANIFEST.MF");
+            if (contents.keySet().containsAll(signature) && Collections.disjoint(unsigned.keySet(), signature))
+                contents.keySet().removeAll(signature);
+        }
+        if (!contents.equals(unsigned)) throw new SecurityException("APK entries differ");
+        System.out.println("All " + contents.size() + " non-signature entries match");
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length < 1 || args.length > 2)
             throw new IllegalArgumentException("Usage: VerifyApk.java signed.apk [local-unsigned.apk] | --unsigned local.apk");
@@ -64,12 +82,6 @@ class VerifyApk {
         if (!cert.matches("[0-9a-f]{64}") || !signers.equals(List.of("Signer #1 certificate SHA-256 digest: "+cert)))
             throw new SecurityException("Signing certificate mismatch");
         System.out.println("Signature OK, certificate SHA-256 " + cert);
-        if (args.length == 2) {
-            var contents = entries(apk);
-            // v1.2.0 also has a JAR signature. apksigner verified these records above.
-            contents.keySet().removeAll(Set.of("META-INF/ANDROIDD.RSA", "META-INF/ANDROIDD.SF", "META-INF/MANIFEST.MF"));
-            if (!contents.equals(entries(args[1]))) throw new SecurityException("APK entries differ");
-            System.out.println("All " + contents.size() + " non-signature entries match");
-        }
+        if (args.length == 2) compareContents(entries(apk), entries(args[1]));
     }
 }

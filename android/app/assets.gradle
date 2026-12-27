@@ -18,29 +18,30 @@ tasks.register('tripAssets') {
         dest.mkdirs()
         def json = new JsonSlurper()
         def profile = json.parse(profileFile, 'UTF-8')
+        // Keep APK asset hashes identical on Windows and Linux.
         new File(dest,'faults.tsv').withWriter('UTF-8') { w ->
             json.parse(faults,'UTF-8').each { row ->
                 assert row.size()==3 && row.every { it && !(it =~ /[\t\r\n]/) }
-                w.println(row.join('\t'))
+                w.write(row.join('\t') + '\n')
             }
         }
         new File(dest, 'catalog.tsv').withWriter('UTF-8') { w ->
-            w.println([profile.id,profile.version].join('\t'))
+            w.write([profile.id,profile.version].join('\t') + '\n')
             profile.modules.each { m ->
                 m.groups.each { g ->
                     g.dids.each { id ->
-                        w.println(['D',id,m.requestId,m.responseId,g.payloadBytesAfterDid,
-                            g.supportMaskBytes,m.priority.contains(id)].join('\t'))
+                        w.write(['D',id,m.requestId,m.responseId,g.payloadBytesAfterDid,
+                            g.supportMaskBytes,m.priority.contains(id)].join('\t') + '\n')
                     }
                 }
             }
             json.parse(catalog,'UTF-8').each { f ->
                 def states = f.states.collect { it.join(':') }.join('|')
-                w.println(['F',f.key,f.did,f.offset,f.width,f.mask,f.bit,f.signed,f.factor,
-                           f.add,f.unit,f.label,states].join('\t'))
+                w.write(['F',f.key,f.did,f.offset,f.width,f.mask,f.bit,f.signed,f.factor,
+                           f.add,f.unit,f.label,states].join('\t') + '\n')
             }
             json.parse(help,'UTF-8').each { row ->
-                w.println('H\t'+row.collect { it == null ? '' : it }.join('\t'))
+                w.write('H\t'+row.collect { it == null ? '' : it }.join('\t') + '\n')
             }
             // Supplemental readings use existing replies and do not change CSV columns.
             json.parse(diagnostics,'UTF-8').each { row ->
@@ -48,14 +49,14 @@ tasks.register('tripAssets') {
                 def width = row.size()==8 ? row[7] : 1
                 assert width in [1,2]
                 def bit = mask != 255
-                w.println(['X',key,did,offset,width,mask,bit,false,factor,0,unit,label,
-                           bit ? '0:0:OFF|1:1:ON' : ''].join('\t'))
+                w.write(['X',key,did,offset,width,mask,bit,false,factor,0,unit,label,
+                           bit ? '0:0:OFF|1:1:ON' : ''].join('\t') + '\n')
             }
         }
         new File(dest,'parking.tsv').withWriter('UTF-8') { w ->
             parking.readLines('UTF-8').drop(1).each { line ->
                 def c = line.split(',')
-                if (c[8]=='OK') w.println([c[0], c[1], c[5]=='iSHIFT'?'18DAF11E':'18DAF110',c[7]].join('\t'))
+                if (c[8]=='OK') w.write([c[0], c[1], c[5]=='iSHIFT'?'18DAF11E':'18DAF110',c[7]].join('\t') + '\n')
             }
         }
         new File(dest,'shift.tsv').withWriter('UTF-8') { w ->
@@ -65,7 +66,7 @@ tasks.register('tripAssets') {
                 def f = json.parseText(line)
                 if (f.dir=='TX') tx = f.us
                 else if (f.dir=='RX' && f.payload.startsWith('62')) {
-                    w.println([time(tx ?: f.us),time(f.us),f.id,f.payload].join('\t'))
+                    w.write([time(tx ?: f.us),time(f.us),f.id,f.payload].join('\t') + '\n')
                     tx = null
                 }
             }
