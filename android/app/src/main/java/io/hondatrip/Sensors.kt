@@ -39,15 +39,19 @@ import androidx.compose.ui.unit.sp
             } else Heading("Двигатель · OBD-II")
         }
         state.SaveableStateProvider(if (!honda) "obd" else if (box) "box" else "engine") {
-            SensorList(catalog, p, time, honda, honda && box)
+            SensorList(catalog, decoder, p, time, honda, honda && box)
         }
     }
 }
 
-@Composable private fun SensorList(catalog: List<Sensor>, p: Panel, time: Long, honda: Boolean, box: Boolean) {
+@Composable private fun SensorList(catalog: List<Sensor>, decoder: Decoder, p: Panel, time: Long, honda: Boolean, box: Boolean) {
     var query by rememberSaveable { mutableStateOf("") }
     var opened by rememberSaveable { mutableStateOf(listOf(Section.MAIN.name, Section.CLUTCH.name, Section.OBD.name)) }
     var detail by rememberSaveable { mutableStateOf("") }
+    val focus=androidx.compose.ui.platform.LocalFocusManager.current
+    if (detail.isNotEmpty()) catalog.find { it.field.key==detail }?.let {
+        ParameterSheet(it,decoder.help[detail],p,time) { detail="" }
+    }
     val groups = catalog.filter {
         val f = it.field
         it.section.gearbox == box && (honda || f.group in obd) && it.matches(query) &&
@@ -100,8 +104,9 @@ import androidx.compose.ui.unit.sp
             }
             if (expanded) items(rows, key = { it.field.key }) { sensor ->
                 val key = sensor.field.key
-                SensorRow(sensor, p, time, if (searching) detail != key else detail == key) {
-                    detail = if (detail == key) "" else key
+                SensorRow(sensor, p, time, searching) {
+                    focus.clearFocus()
+                    detail = key
                 }
             }
         }
@@ -118,12 +123,13 @@ import androidx.compose.ui.unit.sp
     val value = if (meter == null) "—" else reading + unit
     val stacked = compactText() || value.length > 14
     Column(Modifier.fillMaxWidth().background(sheet).clickable(
-        onClickLabel=if (details) "Скрыть сведения" else "Показать сведения",onClick=toggle
+        onClickLabel="Открыть карточку параметра",onClick=toggle
     ).padding(horizontal=14.dp).heightIn(min=56.dp),verticalArrangement=Arrangement.Center) {
         Row(Modifier.fillMaxWidth().padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Text(sensor.title, Modifier.weight(1f), style=MaterialTheme.typography.bodyLarge,color=ink)
             if (!stacked) Text(value,style=MaterialTheme.typography.titleMedium,color=if (stale) muted else ink)
+            Icon(Icons.Default.Info,null,Modifier.size(18.dp),tint=muted)
         }
         if (stacked) Text(value,Modifier.padding(bottom=10.dp),style=MaterialTheme.typography.titleMedium,
             color=if (stale) muted else ink)

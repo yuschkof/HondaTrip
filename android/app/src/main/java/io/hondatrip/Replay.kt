@@ -17,6 +17,8 @@ internal fun gear(code: String?)=when (code) {
 }
 
 internal fun shiftMarks(input: InputStream,csv: Boolean,start: Long,decoder: Decoder,
+    history: ShiftHistory = ShiftHistory(),
+    slip: MutableList<Point>?=null,
     active: ()->Boolean): List<ShiftMark> {
     val marks=mutableListOf<ShiftMark>()
     var previous: String?=null
@@ -25,13 +27,18 @@ internal fun shiftMarks(input: InputStream,csv: Boolean,start: Long,decoder: Dec
         if (csv) reader.readLine()
         while (active() && marks.size<5000) {
             val line=reader.readLine() ?: break
-            if ("2490" !in line) continue
+            if ("2490" !in line && "24D5" !in line && (slip==null || "2480" !in line)) continue
             val row=Archive.parse(line,csv)
-            if (row.status!="OK" || !row.payload.startsWith("62") || "2490" !in row.payload) continue
+            if (row.status!="OK" || !row.payload.startsWith("62") ||
+                ("2490" !in row.payload && "24D5" !in row.payload && "2480" !in row.payload)) continue
             val decoded=decoder.decode(row.rx,row.payload)
+            val ms=row.received.toEpochMilli()-start
+            if (slip!=null && slip.size<100_000 && ms>(slip.lastOrNull()?.time ?: -1L)) {
+                decoded.values["TCM_ECLAMT"]?.toDoubleOrNull()?.let { slip.add(Point(ms,it)) }
+            }
+            if ("24D5" in decoded.groups) history.accept(ms,decoded.values)
             if ("2490" !in decoded.groups) continue
             val current=gear(decoded.values["actual_code"]) ?: continue
-            val ms=row.received.toEpochMilli()-start
             val before=previous
             if (before!=null && current!=before && ms-last in 1L..10000L) marks+=ShiftMark(ms,before,current)
             previous=current

@@ -6,6 +6,7 @@ import java.math.RoundingMode
 
 data class Did(val tx: String, val rx: String, val size: Int, val maskBytes: Int, val fast: Boolean)
 data class Field(val key: String, val group: String, val unit: String, val label: String)
+data class ParameterHelp(val source: String, val text: String, val min: Double?, val max: Double?)
 data class Decoded(val groups: List<String>, val values: Map<String, String>)
 
 private fun number(v: Double) = BigDecimal.valueOf(v).setScale(6, RoundingMode.HALF_UP)
@@ -79,6 +80,12 @@ class Decoder(stream: InputStream) {
         it[1] to Did(it[2],it[3],it[4].toInt(),it[5].toInt(),it[6].toBoolean())
     }
     private val signals = rows.filter { it[0]=="F" }.map(::Signal).groupBy { it.field.group }
+    private val extra = rows.filter { it[0]=="X" }.map(::Signal).groupBy { it.field.group }
+    private val extraKeys = extra.mapValues { (_,signals) -> signals.map { it.field.key } }
+    internal fun extraKeys(group: String) = extraKeys[group].orEmpty()
+    val help = rows.filter { it[0]=="H" }.associate {
+        it[1] to ParameterHelp(it[2],it[3],it[4].toDoubleOrNull(),it[5].toDoubleOrNull())
+    }
     val fields = obd.values + signals.values.flatten().map { it.field }
     val columns = fields.map { it.key } + listOf("lever","request_code","actual_code","gear_estimate")
 
@@ -122,6 +129,9 @@ class Decoder(stream: InputStream) {
                 if (request != null) require(data.take(did.maskBytes*2)==masks[id]) { "Маска $id" }
                 val bytes = data.chunked(2).map { it.toInt(16) }
                 for (f in signals.getValue(id)) f.read(bytes,did.maskBytes)?.let { v[f.field.key]=it }
+                if (data.take(did.maskBytes*2)==masks[id]) {
+                    for (f in extra[id].orEmpty()) f.read(bytes,did.maskBytes)?.let { v[f.field.key]=it }
+                }
                 if (id=="2490") {
                     if ("TCM_TMGRREQ" in v) v["request_code"]=bytes[5].toString()
                     if ("TCM_TMGRACT" in v) v["actual_code"]=bytes[6].toString()

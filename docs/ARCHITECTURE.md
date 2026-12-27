@@ -38,6 +38,12 @@ flowchart TD
 3. Для каждого диагностического запроса проверяется `allowed`. [Wire и Elm](../android/app/src/main/java/io/hondatrip/Elm.kt) обмениваются строками с адаптером, собирают кадры ISO-TP и проверяют адрес. Декодер сверяет ответ с запросом, для Honda проверяет маску и преобразует байты в значения.
 4. `Sample` содержит времена, запрос, исходный ответ, статус и необязательный результат декодирования. При ошибке группы её значения убираются с панели. Диагностическая запись сохраняет и неудачные попытки.
 
+### Диагностика и история
+
+В обычном сеансе [VehicleSession](../android/app/src/main/java/io/hondatrip/VehicleSession.kt) передаёт задачу потоку опроса. Идентификация выполняется после определения CAN. Расширенная проверка и первый стоп-кадр запускаются пользователем между циклами. [VehicleObd](../android/app/src/main/java/io/hondatrip/VehicleObd.kt) разбирает ответ выбранного ЭБУ. Эти транзакции не создают `Sample`, поэтому исходные ответы и их фрагменты не попадают в журнал ELM и CSV. Запрос сохранённых кодов `03` проходит через журнал ELM и отдельно от телеметрии.
+
+[Импорт HDS](../android/app/src/main/java/io/hondatrip/HdsReports.kt) читает AHC и DTC из выбранных файлов. [История](../android/app/src/main/java/io/hondatrip/HdsHistory.kt) записывает нормализованные проверки через `AtomicFile` в `noBackupFilesDir`. Источник, состав блоков и локальный отпечаток VIN ограничивают выбор предыдущей проверки. Импорт не обращается к адаптеру.
+
 ### Панель и время
 
 `TripService.publish()` создаёт снимок `Panel`. Compose читает его примерно каждые 100 мс на активной панели и 250 мс в остальных случаях. Этот интервал не определяет частоту запросов ELM. [Dashboard](../android/app/src/main/java/io/hondatrip/Dashboard.kt) и [Instrument](../android/app/src/main/java/io/hondatrip/Instrument.kt) рисуют панель, [Sensors](../android/app/src/main/java/io/hondatrip/Sensors.kt) использует [SensorCatalog](../android/app/src/main/java/io/hondatrip/SensorCatalog.kt) для группировки и поиска. В `SharedPreferences("display")` хранятся тема, темп, приоритет опроса и [раскладка блоков](../android/app/src/main/java/io/hondatrip/LayoutEditor.kt).

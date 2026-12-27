@@ -43,7 +43,10 @@ data class Panel(
     val thermal: ThermalSnapshot?=null, val intervals: Map<String,Long> = emptyMap(), val pairMs: Long?=null,
     val elapsedMs: Long=0, val durationMs: Long=0, val seeking: Boolean=false, val sampleAge: Long=0,
     val marks: List<ShiftMark> = emptyList(), val indexing: Boolean=false, val indexFailed: Boolean=false,
-    val testing: Boolean=false, val testMs: Long=0, val results: List<GroupResult> = emptyList()
+    val testing: Boolean=false, val testMs: Long=0, val results: List<GroupResult> = emptyList(),
+    val readingCodes: Boolean=false, val faults: FaultRead?=null, val shifts: List<ShiftTime> = emptyList(),
+    val vehicle: VehicleState = VehicleState(), val notes: List<Long> = emptyList(),
+    val slipTrace: List<Point> = emptyList(), val source: String=""
 )
 
 class TripService : Service() {
@@ -72,6 +75,41 @@ class TripService : Service() {
     private var pairMs: Long?=null
     private var monitor = ThermalMonitor()
     private val requestedTime=AtomicLong(-1)
+    private val faultRequest=java.util.concurrent.atomic.AtomicBoolean()
+    @Volatile private var vehicle: VehicleSession?=null
+    private var faults: FaultRead?=null
+    private val history=ShiftHistory()
+    private val library by lazy { TripLibrary(this) }
+    @Volatile private var recordingName=""
+    @Volatile private var recordingStart=-1L
+    @Volatile private var notes=emptyList<Long>()
+    @Volatile private var trace=emptyList<Point>()
+    private var replayName=""
+
+    fun bookmark(): Boolean {
+        val current=panel
+        val name=if (current.replay) replayName else recordingName
+        if (name.isEmpty() || current.seeking || !current.ready) return false
+        val ms=if (current.replay) current.elapsedMs.coerceAtMost(current.durationMs)
+            else if (current.recording && recordingStart>=0) now()-recordingStart else return false
+        val next=addMoment(notes,ms)
+        library.save(name,next)
+        notes=next
+        return true
+    }
+    private val sessionStart=now()
+    @Volatile private var shifts=emptyList<ShiftTime>()
+
+    fun readCodes() {
+        val current=panel
+        if (current.ready && !current.replay && !current.testing && !current.readingCodes && vehicle?.busy!=true)
+            faultRequest.compareAndSet(false,true)
+    }
+    fun requestVehicle(task: VehicleTask) {
+        val p=panel
+        if (p.ready && !p.replay && !p.testing && !faultRequest.get() && !p.recording && !p.moving)
+            vehicle?.request(task)
+    }
     private var elapsedMs=0L
     private var durationMs=0L
     private var replayTime=0L
@@ -152,7 +190,7 @@ class TripService : Service() {
                 wake.acquire()
                 try {
                     decoder=Decoder(assets.open("catalog.tsv"))
-                    if (replay) play(source) else connect(intent.getStringExtra("device")!!)
+                    if (replay) play(source,intent.getLongExtra("resumeMs",0)) else connect(intent.getStringExtra("device")!!)
                 } finally {
                     wake.release()
                 }
@@ -211,15 +249,21 @@ class TripService : Service() {
             val prefs=getSharedPreferences("display",MODE_PRIVATE)
             val pace=Pace.valueOf(prefs.getString("pace",null) ?: Pace.NORMAL.name)
             val priority=Priority.from(prefs.getString("priority",null))
+            if (!probe && !benchmark) vehicle=VehicleSession()
             val poll=Polling(decoder,honda,wire,::now,::accept,{
                 status=it
+                val identity=vehicle?.snapshot()?.identity
+                if (identity?.maskedVin!=null && identity.model==null) honda=false
                 publish()
-            },pace,priority)
+            },pace,priority,vehicle,::publish) {
+                faultRequest.get().also { if (it) publish() }
+            }
             poll.run(probe, onReady={
+                honda=poll.hondaActive
                 checking=false
                 if (benchmark) test=PollTest(now())
             }) {
-                if (!benchmark) handleActions()
+                if (!benchmark && vehicle?.busy!=true) handleActions()
                 running && (test?.let { now()-it.start<TEST_MS } ?: true)
             }
             if (probe && running) checkedAdapter=address to poll.canProtocol
@@ -232,16 +276,22 @@ class TripService : Service() {
             if (start && !seeking && journal==null && total>0) {
                 val kind = if (replay) "Replay" else if (honda) "FK2" else "OBD"
                 journal=Journal(directory,kind,profile,decoder.columns,now())
+                if (!replay) {
+                    recordingName=journal!!.file.nameWithoutExtension+".csv"
+                    recordingStart=-1
+                    notes=emptyList()
+                }
             } else if (!start) {
                 journal?.finish()
                 journal=null
+                if (!replay) recordingName=""
             }
             getSystemService(NotificationManager::class.java).notify(1,notification())
             publish()
         }
     }
 
-    private fun play(source: String) {
+    private fun play(source: String,resume: Long) {
         val csv = source.endsWith(".csv")
         require(source==File(source).name)
         status = when (source) {
@@ -251,54 +301,74 @@ class TripService : Service() {
         }
         fun open()=if (csv) File(directory,source).inputStream() else assets.open(source)
         ReplayCursor(csv,::open).use { cursor ->
+            replayName=source
             durationMs=cursor.duration
+            notes=library.notes(source).map { it.coerceIn(0,durationMs) }.distinct()
+            if (resume in 1 until durationMs) {
+                requestedTime.set(resume)
+                paused=true
+            }
             if (honda) {
                 indexing=true
                 thread(name="ShiftMarks") {
-                    try { marks=shiftMarks(open(),csv,cursor.start,decoder) { running } }
+                    try {
+                        val series=mutableListOf<Point>()
+                        marks=shiftMarks(open(),csv,cursor.start,decoder,history,series) { running }
+                        trace=series
+                        shifts=history.snapshot
+                    }
                     catch (_: Exception) { indexFailed=true }
                     finally { indexing=false }
                 }
             }
             var tick=now()
             var lastUpdate=tick
-            while (running) {
-                handleActions()
-                val target=requestedTime.getAndSet(-1)
-                val jump=target>=0 && journal==null
-                val wall=now()
-                if (jump) {
-                    seeking=true
-                    elapsedMs=target
-                    publish()
-                } else if (!paused) elapsedMs+=(wall-tick)*speed
-                tick=wall
-                replayTime=cursor.start+elapsedMs
-                cursor.advance(elapsedMs,::resetReplay,{ running && requestedTime.get()<0 }) { a ->
-                    val d=if (a.status=="OK") decoder.decode(a.rx,a.payload) else null
-                    val q=a.request.ifEmpty {
-                        val ids=d?.groups.orEmpty()
-                        if (a.payload.startsWith("62")) "22"+ids.joinToString("") else "01"+ids.joinToString("") { it.drop(2) }
+            var saved=resume
+            try {
+                while (running) {
+                    handleActions()
+                    val target=requestedTime.getAndSet(-1)
+                    val jump=target>=0 && journal==null
+                    val wall=now()
+                    if (jump) {
+                        seeking=true
+                        elapsedMs=target
+                        publish()
+                    } else if (!paused) elapsedMs+=(wall-tick)*speed
+                    tick=wall
+                    replayTime=cursor.start+elapsedMs
+                    cursor.advance(elapsedMs,::resetReplay,{ running && requestedTime.get()<0 }) { a ->
+                        val d=if (a.status=="OK") decoder.decode(a.rx,a.payload) else null
+                        val q=a.request.ifEmpty {
+                            val ids=d?.groups.orEmpty()
+                            if (a.payload.startsWith("62")) "22"+ids.joinToString("") else "01"+ids.joinToString("") { it.drop(2) }
+                        }
+                        val time=now()
+                        position=a.received.toString().substring(11,19)+" UTC"
+                        accept(Sample(a.sent,a.received,time-(a.received.toEpochMilli()-a.sent.toEpochMilli()).coerceAtLeast(0),time,
+                            if (a.rx.isEmpty()) "" else physical(a.rx).tx,a.rx,q,a.payload,"",a.status,d))
                     }
-                    val time=now()
-                    position=a.received.toString().substring(11,19)+" UTC"
-                    accept(Sample(a.sent,a.received,time-(a.received.toEpochMilli()-a.sent.toEpochMilli()).coerceAtLeast(0),time,
-                        if (a.rx.isEmpty()) "" else physical(a.rx).tx,a.rx,q,a.payload,"",a.status,d))
+                    if (!running) return
+                    if (requestedTime.get()>=0) continue
+                    if (jump) {
+                        tick=now()
+                        seeking=false
+                        if (cursor.finished) paused=true
+                    }
+                    if (cursor.finished && !paused) break
+                    if (csv && (jump || paused!=panel.paused || elapsedMs-saved>=5000)) {
+                        saved=elapsedMs
+                        library.position(source,if (cursor.finished) 0 else elapsedMs)
+                    }
+                    if (jump || !panel.ready || paused!=panel.paused || speed!=panel.speed || panel.indexing!=indexing || notes!=panel.notes ||
+                        (!paused && wall-lastUpdate>=125) || journal?.let { (wall-it.since)/1000!=panel.seconds }==true) {
+                        publish()
+                        lastUpdate=wall
+                    }
+                    Thread.sleep(25)
                 }
-                if (!running) return
-                if (requestedTime.get()>=0) continue
-                if (jump) {
-                    tick=now()
-                    seeking=false
-                    if (cursor.finished) paused=true
-                }
-                if (cursor.finished && !paused) break
-                if (jump || !panel.ready || paused!=panel.paused || speed!=panel.speed || panel.indexing!=indexing ||
-                    (!paused && wall-lastUpdate>=125) || journal?.let { (wall-it.since)/1000!=panel.seconds }==true) {
-                    publish()
-                    lastUpdate=wall
-                }
-                Thread.sleep(25)
+            } finally {
+                if (csv && !seeking) library.position(source,if (cursor.finished) 0 else elapsedMs)
             }
         }
         status="Фрагмент завершён • $total ответов"
@@ -323,6 +393,14 @@ class TripService : Service() {
 
     private fun accept(s: Sample) {
         diagnostic?.append(s)
+        // Keep diagnostic transactions out of recordings, replay and cadence metrics.
+        if (s.request=="03") {
+            faults=if (s.status=="OK") FaultRead(s.received,s.rx,storedCodes(s.payload))
+                else FaultRead(s.received,s.rx,emptyList(),s.status)
+            faultRequest.set(false)
+            publish()
+            return
+        }
         test?.accept(s)
         if (benchmark && s.data?.values?.any { (key,v) ->
                 key in listOf("speed_kmh","FI_VSP") && (v.toDoubleOrNull() ?: 0.0)>0
@@ -331,7 +409,10 @@ class TripService : Service() {
             if (s.request=="ATE0" && s.status=="OK") elm=true
             return
         }
-        if (s.request!="0100" && s.start >= (journal?.since ?: Long.MAX_VALUE)) journal?.append(s)
+        if (s.request!="0100" && s.start >= (journal?.since ?: Long.MAX_VALUE)) {
+            journal?.append(s)
+            if (!replay && recordingStart<0) recordingStart=s.end
+        }
         val sampleTime = if (replay) s.received.toEpochMilli() else s.end
         lastThermalTime=sampleTime
         if (s.data==null && s.status!="OK") {
@@ -339,16 +420,21 @@ class TripService : Service() {
             val key=s.request.removePrefix("22")
             failures[key]=s.status
             error="$key • ${s.status}"
-            val bad=decoder.fields.filter { it.group==key }.map { it.key }
+            val bad=decoder.fields.filter { it.group==key }.map { it.key }+decoder.extraKeys(key)
             bad.forEach { values.remove(it) }
             if ("TCM_CLTMP" in bad) plots.remove("TCM_CLTMP")
             thermal=monitor.accept(emptyMap(),sampleTime,bad)
             if (key=="2490") listOf("request_code","actual_code","gear_estimate","lever").forEach { values.remove(it) }
         }
         s.data?.let { data ->
+            if (!replay && "24D5" in data.groups) {
+                history.accept(sampleTime-sessionStart,data.values)
+                shifts=history.snapshot
+            }
             total++
             thermal=monitor.accept(data.values,sampleTime)
             for (group in data.groups) {
+                decoder.extraKeys(group).forEach { if (it !in data.values) values.remove(it) }
                 lastReply.put(group,sampleTime)?.let { intervals[group]=sampleTime-it }
                 if (group=="2610") pairMs=lastReply["2480"]?.let { sampleTime-it }
                 failures.remove(group)
@@ -380,6 +466,7 @@ class TripService : Service() {
             journal?.count ?: total,status,error,errors,elm,values.toMap(),hz,plots.mapValues { it.value.toList() },
             failures.toMap(),paused,speed,honda,position,t,thermal,intervals.toMap(),pairMs,
             elapsedMs,durationMs,seeking,if (replay) (t-lastThermalTime).coerceAtLeast(0) else 0,
-            marks,indexing,indexFailed,benchmark,test?.let { t-it.start } ?: 0,test?.results().orEmpty())
+            marks,indexing,indexFailed,benchmark,test?.let { t-it.start } ?: 0,test?.results().orEmpty(),
+            faultRequest.get(),faults,shifts,vehicle?.snapshot() ?: VehicleState(),notes,trace,replayName)
     }
 }

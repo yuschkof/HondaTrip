@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
                     SliderDefaults.Track(sliderState=state,modifier=Modifier.height(6.dp),
                         thumbTrackGapSize=0.dp,drawStopIndicator=null)
                     val marker=ink
+                    val personal=blue
                     Canvas(Modifier.matchParentSize()) {
                         var last=-10f
                         for (mark in p.marks) {
@@ -68,6 +69,10 @@ import androidx.compose.ui.unit.sp
                                 drawCircle(marker,1.5.dp.toPx(),Offset(x,center.y))
                                 last=x
                             }
+                        }
+                        for (ms in p.notes) {
+                            val x=size.width*ms/p.durationMs.coerceAtLeast(1)
+                            drawLine(personal,Offset(x,-10.dp.toPx()),Offset(x,-3.dp.toPx()),3.dp.toPx(),StrokeCap.Round)
                         }
                     }
                 }
@@ -81,18 +86,53 @@ import androidx.compose.ui.unit.sp
                 stateDescription="$elapsed из $duration"
             })
     }
-    Column(Modifier.fillMaxWidth().padding(start=12.dp,end=12.dp,top=6.dp)) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            FilledIconButton(onClick={ TripService.instance?.paused=!p.paused }) {
-                if (p.paused) Icon(Icons.Default.PlayArrow,"Продолжить")
-                else {
-                    val fg=LocalContentColor.current
-                    Canvas(Modifier.size(20.dp).semantics { contentDescription="Пауза" }) {
-                        for (x in listOf(.18f,.6f)) drawRect(fg,Offset(x*size.width,.1f*size.height),
-                            androidx.compose.ui.geometry.Size(.22f*size.width,.8f*size.height))
+    @Composable fun playButton() {
+        FilledIconButton(onClick={ TripService.instance?.paused=!p.paused },modifier=Modifier.size(50.dp)) {
+            if (p.paused) Icon(Icons.Default.PlayArrow,"Продолжить",Modifier.size(30.dp))
+            else {
+                val fg=LocalContentColor.current
+                Canvas(Modifier.size(20.dp).semantics { contentDescription="Пауза" }) {
+                    for (x in listOf(.18f,.6f)) drawRect(fg,Offset(x*size.width,.1f*size.height),
+                        androidx.compose.ui.geometry.Size(.22f*size.width,.8f*size.height))
+                }
+            }
+        }
+    }
+    @Composable fun speedButton() {
+        TextButton(onClick={ TripService.instance?.speed=when(p.speed) { 1->2; 2->3; 3->4; 4->8; else->1 } },
+            modifier=Modifier.semantics { contentDescription="Скорость повтора" }) { Text("×${p.speed}") }
+    }
+    val wide=!short && !compact && !p.recording && LocalConfiguration.current.screenHeightDp>=690
+    Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)) {
+        if (wide) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                TextButton(onClick=::editTime,enabled=seekable) {
+                    Text("$elapsed / $duration",color=ink,style=MaterialTheme.typography.titleMedium.copy(fontFeatureSettings="tnum"))
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick={ TripService.instance?.paused=true; events=true },enabled=seekable) {
+                    Text(if (p.notes.isEmpty()) "Метки" else "Метки · ${p.notes.size}")
+                }
+                Box {
+                    IconButton(onClick={menu=true}) { Icon(Icons.Default.MoreVert,"Меню повтора") }
+                    DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                        DropdownMenuItem(text={ Text("Перейти к моменту") },enabled=seekable,onClick={menu=false;editTime()})
+                        DropdownMenuItem(text={ Text("Записать фрагмент") },enabled=!p.seeking && p.count>0,
+                            onClick={ menu=false; TripService.instance?.record(true) })
                     }
                 }
             }
+            timeline(Modifier.fillMaxWidth().padding(horizontal=8.dp))
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+                MarkButton(false)
+                TextButton(onClick={ TripService.instance?.seek(p.elapsedMs-5000) },enabled=seekable) { Text("−5 с") }
+                playButton()
+                TextButton(onClick={ TripService.instance?.seek(p.elapsedMs+5000) },enabled=seekable) { Text("+5 с") }
+                speedButton()
+            }
+        }
+        if (!wide) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            playButton()
             Column(Modifier.weight(1f).heightIn(min=48.dp).clickable(enabled=seekable,
                 role=Role.Button,onClickLabel="Перейти к точному времени",onClick=::editTime)
                 .padding(horizontal=8.dp,vertical=4.dp),verticalArrangement=Arrangement.Center) {
@@ -112,11 +152,15 @@ import androidx.compose.ui.unit.sp
             if (!short && !compact && seekable && p.marks.isNotEmpty()) {
                 TextButton(onClick={TripService.instance?.paused=true; events=true}) { Text("Метки") }
             }
-            TextButton(onClick={ TripService.instance?.speed=when(p.speed) { 1->2; 2->3; 3->4; 4->8; else->1 } },
-                modifier=Modifier.semantics { contentDescription="Скорость повтора" }) { Text("×${p.speed}") }
+            speedButton()
             if (!p.recording) Box {
                 IconButton(onClick={ menu=true }) { Icon(Icons.Default.MoreVert,"Меню повтора") }
                 DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                    val context=androidx.compose.ui.platform.LocalContext.current
+                    DropdownMenuItem(text={Text("Поставить метку")},onClick={menu=false; addBookmark(context)})
+                    DropdownMenuItem(text={Text("Мои метки · ${p.notes.size}")},onClick={
+                        menu=false; TripService.instance?.paused=true; events=true
+                    })
                     DropdownMenuItem(text={ Text("Перейти к моменту") },enabled=seekable,
                         onClick={ menu=false; editTime() })
                     if (p.honda) DropdownMenuItem(text={Text(when {
@@ -134,16 +178,24 @@ import androidx.compose.ui.unit.sp
                 }
             }
         }
-        if (!short && p.durationMs>0 && !p.recording) timeline(Modifier.fillMaxWidth().padding(horizontal=8.dp))
+        if (!wide && !short && p.durationMs>0 && !p.recording) timeline(Modifier.fillMaxWidth().padding(horizontal=8.dp))
     }
     if (editing) SeekDialog(p.elapsedMs,p.durationMs) { target ->
         if (target!=null) TripService.instance?.seek(target)
         else if (resumeOnCancel) TripService.instance?.paused=false
         editing=false
     }
-    if (events) AlertDialog(onDismissRequest={events=false},title={Text("Переключения")},text={
+    if (events) AlertDialog(onDismissRequest={events=false},title={Text("Метки поездки")},text={
         LazyColumn(Modifier.heightIn(max=400.dp)) {
-            item { Small("Время первого замера новой передачи. Переход ставит повтор на паузу.") }
+            items(p.notes) { ms ->
+                TextButton(onClick={events=false; TripService.instance?.seek(ms)}) { Text("${replayClock(ms)}   Моя метка") }
+            }
+            item {
+                if (p.notes.isEmpty()) Small("Кнопка с закладкой сохраняет момент на этом телефоне.")
+                if (p.indexing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (p.indexFailed) Small("Не удалось разобрать переключения")
+                if (p.marks.isNotEmpty()) Text("Переключения · ${p.marks.size}",style=MaterialTheme.typography.titleMedium)
+            }
             items(p.marks) { mark ->
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     TextButton(modifier=Modifier.weight(1f),onClick={events=false; TripService.instance?.seek(mark.ms)}) {
@@ -180,8 +232,45 @@ import androidx.compose.ui.unit.sp
         dismissButton={ TextButton(onClick={close(null)}) { Text("Отмена") } })
 }
 
+private fun addBookmark(context: android.content.Context) {
+    val ok=TripService.instance?.bookmark()==true
+    android.widget.Toast.makeText(context,if (ok) "Момент отмечен" else "Подожди первый замер",android.widget.Toast.LENGTH_SHORT).show()
+}
+
+@Composable private fun MarkButton(text: Boolean,modifier: Modifier=Modifier) {
+    val context=androidx.compose.ui.platform.LocalContext.current
+    @Composable fun symbol() {
+        val color=LocalContentColor.current
+        Canvas(Modifier.size(20.dp).semantics { if (!text) contentDescription="Поставить метку" }) {
+            val path=Path().apply {
+                moveTo(size.width*.2f,size.height*.9f)
+                lineTo(size.width*.2f,size.height*.1f)
+                lineTo(size.width*.8f,size.height*.1f)
+                lineTo(size.width*.8f,size.height*.9f)
+                lineTo(center.x,size.height*.69f)
+                close()
+            }
+            drawPath(path,color,style=androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+        }
+    }
+    if (text) Button(onClick={addBookmark(context)},modifier=modifier.heightIn(min=52.dp),shape=MaterialTheme.shapes.medium) {
+        symbol()
+        Spacer(Modifier.width(8.dp))
+        Text(if (compactText()) "Метка" else "Поставить метку")
+    } else IconButton(onClick={addBookmark(context)}) { symbol() }
+}
+
 @Composable fun RecordBar(p: Panel) {
     val compact=compactText()
+    if (p.recording && !p.replay) {
+        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),
+            horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick={TripService.instance?.record(false)},modifier=Modifier.heightIn(min=52.dp),
+                shape=MaterialTheme.shapes.medium) { Text("Стоп") }
+            MarkButton(true,Modifier.weight(1f))
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth().background(sheet).padding(horizontal=16.dp,vertical=6.dp),
         verticalAlignment=Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -202,7 +291,7 @@ import androidx.compose.ui.unit.sp
     }
 }
 
-private fun Panel.value(t: Long,vararg keys: String): String {
+internal fun Panel.value(t: Long,vararg keys: String): String {
     val s=keys.firstNotNullOfOrNull { values[it]?.takeIf { m -> (if (paused) refreshed else t)-m.time<4000 }?.value } ?: return "—"
     return if (s=="transition") "Смена" else displayNumber(s)
 }
@@ -307,6 +396,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.dashes() =
             if (p.honda) Status("i-SHIFT",robot)
         }
         if (p.status.isNotBlank()) Small(if (p.replay && p.position.isNotEmpty()) "${p.status} · ${p.position}" else p.status)
+        val id=p.vehicle.identity
+        if (!p.replay && p.ready && id?.maskedVin!=null && id.model==null)
+            Note("VIN не соответствует FK2. Доступен только стандартный OBD-II.")
         if (p.testing) {
             TestResults(p)
             return@Column
@@ -326,25 +418,29 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.dashes() =
             "heat" -> if (compactText() || LocalConfiguration.current.screenHeightDp<650 || !p.ready) ThermalCard(p,time)
             "clutch" -> if (p.honda) Clutch(p,time)
             "engine" -> Engine(p,time,rpm)
-            "misfires" -> if (p.honda) Sheet {
-                Heading("Пропуски зажигания")
-                for (k in listOf("A","B")) {
-                    Metrics(4) {
-                        (1..4).forEach { n -> Metric("$k · цил. $n",v("FI_NMF${k}CYL$n")) }
-                    }
-                }
-                Metrics(2) {
-                    Metric("Общее поле",v("FI_CMFIRE"))
-                    Metric("Маска",v("FI_MFCYL"))
-                }
-            }
+            "misfires" -> if (p.honda) MisfirePanel(p,time)
         }
         TextButton(onClick=edit,modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Настроить панель") }
         Spacer(Modifier.height(6.dp))
     }
 }
 
-@Composable private fun Disclosure(title: String,detail: String="",content: @Composable ()->Unit) {
+@Composable internal fun MisfirePanel(p: Panel,time: Long) {
+    Sheet {
+        Heading("Пропуски зажигания")
+        for (k in listOf("A","B")) {
+            Metrics(4) {
+                (1..4).forEach { n -> Metric("$k · цил. $n",p.value(time,"FI_NMF${k}CYL$n")) }
+            }
+        }
+        Metrics(2) {
+            Metric("Общее поле",p.value(time,"FI_CMFIRE"))
+            Metric("Маска",p.value(time,"FI_MFCYL"))
+        }
+    }
+}
+
+@Composable internal fun Disclosure(title: String,detail: String="",content: @Composable ()->Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(role=Role.Button) { open=!open },
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -365,7 +461,7 @@ internal fun Panel.delta(t: Long): String {
     return "%.2f мм".format(kotlin.math.abs(a-b))
 }
 
-@Composable private fun Clutch(p: Panel,time: Long) {
+@Composable internal fun Clutch(p: Panel,time: Long) {
     fun v(key: String)=p.value(time,key)
     val actual=gear(v("actual_code")) ?: "—"
     val request=gear(v("request_code")) ?: "—"
@@ -465,7 +561,7 @@ internal fun Panel.delta(t: Long): String {
     }
 }
 
-@Composable private fun Engine(p: Panel,time: Long,rpm: String) {
+@Composable internal fun Engine(p: Panel,time: Long,rpm: String) {
     fun v(vararg keys: String)=p.value(time,*keys)
     Sheet {
         FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {

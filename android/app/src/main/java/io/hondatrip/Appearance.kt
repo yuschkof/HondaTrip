@@ -55,15 +55,15 @@ internal enum class Mode(val title: String) {
         dynamic && Build.VERSION.SDK_INT >= 31 ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> darkColorScheme(
-            primary=Color(0xFFFF94B8), onPrimary=Color(0xFF530023), background=Color(0xFF101218),
-            surface=Color(0xFF1C2029), onSurface=Color(0xFFF6F7FA), onSurfaceVariant=Color(0xFFB8BFCD),
-            surfaceContainerHigh=Color(0xFF262B35), outlineVariant=Color(0xFF383F4C),
-            secondaryContainer=Color(0xFF58263E), onSecondaryContainer=Color(0xFFFFC6D9))
+            primary=Color(0xFF87C8FF), onPrimary=Color(0xFF022B4B), background=Color(0xFF090F17),
+            surface=Color(0xFF0F1925), onSurface=Color(0xFFF5F9FF), onSurfaceVariant=Color(0xFFAFBED0),
+            surfaceContainerHigh=Color(0xFF101E30), surfaceContainer=Color(0xFF162333), outlineVariant=Color(0xFF304052),
+            secondaryContainer=Color(0xFF193C5E), onSecondaryContainer=Color(0xFFACD9FF))
         else -> lightColorScheme(
-            primary=Color(0xFFB91252), onPrimary=Color.White, background=Color(0xFFF3F5F8),
-            surface=Color.White, onSurface=Color(0xFF161B25), onSurfaceVariant=Color(0xFF525D70),
-            surfaceContainerHigh=Color(0xFFF1F3F7), outlineVariant=Color(0xFFDDE1E8),
-            secondaryContainer=Color(0xFFFFDFEA), onSecondaryContainer=Color(0xFF8C0A3D))
+            primary=Color(0xFF095EA6), onPrimary=Color.White, background=Color(0xFFF5F8FC),
+            surface=Color.White, onSurface=Color(0xFF0C1B2D), onSurfaceVariant=Color(0xFF475870),
+            surfaceContainerHigh=Color(0xFFECF4FD), surfaceContainer=Color(0xFFE7EFF8), outlineVariant=Color(0xFFD4DFEB),
+            secondaryContainer=Color(0xFFDBEBFF), onSecondaryContainer=Color(0xFF095EA6))
     }
     SideEffect {
         val window=(context as Activity).window

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import androidx.activity.compose.BackHandler
 import androidx.core.net.toUri
+import androidx.core.content.edit
 import androidx.compose.ui.platform.LocalDensity
 import android.os.Build
 import android.os.Bundle
@@ -29,6 +30,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -68,7 +70,7 @@ class MainActivity : ComponentActivity() {
                 if (appearance) Appearance(mode,dynamic,{ m,d ->
                     mode=m
                     dynamic=d
-                    prefs.edit().putString("mode",m.name).putBoolean("dynamic",d).apply()
+                    prefs.edit { putString("mode",m.name); putBoolean("dynamic",d) }
                 },{ appearance=false })
             }
         }
@@ -107,6 +109,8 @@ class MainActivity : ComponentActivity() {
         val catalog=remember { sensorCatalog(decoder.fields) }
         val lookup=remember { catalog.associateBy { it.field.key } }
         var layout by remember { mutableStateOf(readLayout(prefs.getString("layout",null))) }
+        var instruments by remember { mutableStateOf(prefs.getBoolean("instruments",true)) }
+        val library=remember { TripLibrary(this) }
         var editor by rememberSaveable { mutableStateOf(false) }
         var paceDialog by rememberSaveable { mutableStateOf(false) }
         var menu by remember { mutableStateOf(false) }
@@ -180,10 +184,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         fun start(source: String="", address: String="", honda: Boolean=true, probe: Boolean=false,
-                  benchmark: Boolean=false, passive: Boolean=false) {
+                  benchmark: Boolean=false, passive: Boolean=false, resumeAt: Long=0L) {
             if (importing || !recovered || TripService.instance!=null) return
             page=0
             startForegroundService(Intent(this,TripService::class.java).putExtra("source",source)
+                .putExtra("resumeMs",resumeAt)
                 .putExtra("device",address).putExtra("honda",honda).putExtra("probe",probe)
                 .putExtra("benchmark",benchmark).putExtra("passive",passive))
             if (Build.VERSION.SDK_INT>=33 && checkSelfPermission(POST_NOTIFICATIONS)!=PERMISSION_GRANTED)
@@ -194,7 +199,7 @@ class MainActivity : ComponentActivity() {
             PaceSettings(pace,priority,honda,p.active,{ tempo,order ->
                 pace=tempo
                 priority=order
-                prefs.edit().putString("pace",tempo.name).putString("priority",order.name).apply()
+                prefs.edit { putString("pace",tempo.name); putString("priority",order.name) }
                 paceDialog=false
             },{ paceDialog=false })
             return
@@ -204,7 +209,7 @@ class MainActivity : ComponentActivity() {
                 Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal=16.dp)) {
                     LayoutEditor(layout,catalog,{
                         layout=it
-                        prefs.edit().putString("layout",layoutJson(it)).apply()
+                        prefs.edit { putString("layout",layoutJson(it)) }
                         editor=false
                     },{ editor=false })
                 }
@@ -213,7 +218,12 @@ class MainActivity : ComponentActivity() {
         }
         BackHandler(page!=0) { page=0 }
         val short=LocalConfiguration.current.screenHeightDp<480
-        val searching=page==1 && keyboardVisible()
+        val iconsOnly=short || LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 305f
+        val destinations=listOf("Панель","Датчики","Поездки","Анализ")
+        val searching=(page==1 || page==3) && keyboardVisible()
+        val civic=instruments && page==0 && p.ready && p.honda && !short && !iconsOnly &&
+            layout.filter { it.visible && it.kind!="heat" }.map { it.kind } in listOf(
+                listOf("clutch"),listOf("clutch","engine"),listOf("clutch","misfires"),listOf("clutch","engine","misfires"))
         Scaffold(containerColor=paper, bottomBar={
             if (!searching) Column(Modifier.background(sheet).navigationBarsPadding()) {
                 if (p.active && p.ready) {
@@ -223,29 +233,46 @@ class MainActivity : ComponentActivity() {
                 HorizontalDivider()
                 NavigationBar(containerColor=sheet, tonalElevation=0.dp,windowInsets=WindowInsets(0),
                     modifier=if (short) Modifier.height(52.dp) else Modifier) {
-                    listOf("Панель","Датчики","Поездки").forEachIndexed { i,s ->
+                    destinations.forEachIndexed { i,s ->
                         NavigationBarItem(selected=page==i,onClick={ page=i },
-                            icon={ Icon(painterResource(listOf(R.drawable.gauge,R.drawable.signal,R.drawable.journeys)[i]),
-                                if (short) s else null) },
-                            label=if (short) null else ({ Text(s) }))
+                            icon={ Icon(painterResource(listOf(R.drawable.gauge,R.drawable.signal,R.drawable.journeys,R.drawable.diagnostic)[i]),
+                                if (iconsOnly) s else null) },
+                            label=if (iconsOnly) null else ({ Text(s) }))
                     }
                 }
             }
         }) { insets ->
             Column(Modifier.padding(insets).consumeWindowInsets(insets).fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally)
-                .widthIn(max=720.dp).fillMaxSize().padding(horizontal=16.dp)) {
-                if (!searching) Row(Modifier.fillMaxWidth().heightIn(min=if (short) 48.dp else 64.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Image(painterResource(R.drawable.trip),null,Modifier.size(36.dp).clip(MaterialTheme.shapes.small))
-                    Text("H-Shift",Modifier.padding(start=10.dp).weight(1f),style=MaterialTheme.typography.headlineSmall,color=ink)
+                .widthIn(max=720.dp).fillMaxSize().padding(horizontal=if (civic) 0.dp else 16.dp)) {
+                if (!searching) Row(Modifier.fillMaxWidth().background(if (civic) MaterialTheme.colorScheme.surfaceContainerHigh else paper)
+                    .padding(horizontal=if (civic) 16.dp else 0.dp).heightIn(min=if (short) 48.dp else 60.dp),verticalAlignment=Alignment.CenterVertically) {
+                    if (civic && p.replay && !p.recording) {
+                        IconButton(onClick={TripService.instance?.disconnect();page=if (p.source.endsWith(".csv")) 2 else 0}) {
+                            Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack,"Завершить повтор")
+                        }
+                    } else if (instruments) Icon(painterResource(R.drawable.civic_mark),null,Modifier.size(34.dp),tint=ink)
+                    else Image(painterResource(R.drawable.trip),null,Modifier.size(32.dp).clip(MaterialTheme.shapes.small))
+                    Text(if (iconsOnly) destinations[page] else if (civic && p.replay) "Повтор поездки" else "H-Shift",
+                        Modifier.padding(start=8.dp).weight(1f),style=if (iconsOnly) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,color=ink)
+                    if (civic && !p.replay && !iconsOnly && p.recording) Small("Civic FK2  ")
                     if (p.active && !p.recording) {
                         val end=if (p.replay) "Завершить" else if (p.ready) "Отключить" else "Отмена"
                         val disconnect={ TripService.instance?.disconnect(); page=0 }
-                        if (compactText()) IconButton(onClick=disconnect) { Icon(Icons.Default.Close,end) }
+                        if (civic && p.replay) Unit
+                        else if (compactText()) IconButton(onClick=disconnect) { Icon(Icons.Default.Close,end) }
                         else TextButton(onClick=disconnect) { Text(end) }
-                    } else if (p.recording) Text("Запись",color=accent,style=MaterialTheme.typography.labelLarge)
+                    } else if (p.recording) {
+                        Box(Modifier.size(9.dp).background( accent,CircleShape).semantics { contentDescription="Идёт запись" })
+                        Text(replayClock(p.seconds*1000),Modifier.padding(start=7.dp),style=MaterialTheme.typography.labelLarge)
+                    }
                     Box {
-                        IconButton(onClick={ menu=true }) { Icon(Icons.Default.Settings,"Настройки",tint=ink) }
+                        IconButton(onClick={ menu=true }) { Icon(Icons.Default.MoreVert,"Настройки",tint=ink) }
                         DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                            DropdownMenuItem(text={Text(if (instruments) "Подробная панель" else "Панель Civic")},onClick={
+                                menu=false
+                                instruments=!instruments
+                                prefs.edit { putBoolean("instruments",instruments) }
+                            })
                             DropdownMenuItem(text={ Text("Моя панель") },leadingIcon={Icon(Icons.Default.Edit,null)},
                                 onClick={menu=false; editor=true})
                             DropdownMenuItem(text={ Text("Скорость опроса") },leadingIcon={Icon(Icons.Default.Refresh,null)},
@@ -265,10 +292,14 @@ class MainActivity : ComponentActivity() {
                     Small("Переход к ${replayClock(p.elapsedMs)}…")
                 } else pages.SaveableStateProvider(page) {
                     when(page) {
-                        0 -> if (p.active) Dashboard(p,time,layout,lookup) { editor=true }
-                            else Setup(p,recovered && !importing,pace,priority,{paceDialog=true},::start)
+                        0 -> if (civic) CivicPanel(p,time,layout,lookup) { editor=true }
+                            else if (p.active) Dashboard(p,time,layout,lookup) { editor=true }
+                            else Setup(p,recovered && !importing,pace,priority,{paceDialog=true}) {
+                                source,address,profile,probe,test,passive -> start(source,address,profile,probe,test,passive)
+                            }
                         1 -> Sensors(decoder,p,time,honda)
-                        2 -> Trips(files,p.active,{ start(it.name) },{ save=it.name; export.launch(save) },
+                        3 -> AnalysisPage(decoder,p,time,lookup) { page=0 }
+                        2 -> Trips(files,p.active,library,decoder,{ file,ms -> start(file.name,resumeAt=ms) },{ save=it.name; export.launch(save) },
                             importing,importResult) { importTrips.launch(arrayOf("*/*")) }
                     }
                 }
@@ -442,13 +473,16 @@ class MainActivity : ComponentActivity() {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun Trips(files: List<File>?,active: Boolean,play: (File)->Unit,save: (File)->Unit,
+@Composable private fun Trips(files: List<File>?,active: Boolean,library: TripLibrary,decoder: Decoder,play: (File,Long)->Unit,save: (File)->Unit,
     importing: Boolean,result: String, load: ()->Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var stars by remember { mutableIntStateOf(0) }
+    val favoriteNames=remember(files,stars) { files.orEmpty().filter { library.favorite(it.name) }.map { it.name }.toSet() }
     val filtered=files.orEmpty().filter { when(tab) {
         0 -> it.name.startsWith("FK2-") || it.name.startsWith("OBD-")
         1 -> it.name.startsWith("Replay-")
-        else -> it.name.startsWith("ELM-")
+        2 -> it.name.startsWith("ELM-")
+        else -> it.name in favoriteNames
     } }
     LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=16.dp)) {
         item {
@@ -459,8 +493,14 @@ class MainActivity : ComponentActivity() {
         }
         item {
             FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                listOf("Машина","Повторы","ELM").forEachIndexed { i,title ->
-                    FilterChip(selected=tab==i,onClick={tab=i},label={Text(title,style=MaterialTheme.typography.labelMedium)},modifier=Modifier.heightIn(min=48.dp))
+                listOf(0,3,1,2).forEach { i ->
+                    Column(Modifier.clickable {tab=i}) {
+                        Box(Modifier.heightIn(min=46.dp).padding(horizontal=4.dp),contentAlignment=Alignment.Center) {
+                            Text(listOf("Записи","Фрагменты","ELM","Избранное")[i],color=if (tab==i) blue else muted,
+                                style=MaterialTheme.typography.labelLarge)
+                        }
+                        if (tab==i) Box(Modifier.width(40.dp).height(3.dp).background(blue))
+                    }
                 }
             }
         }
@@ -468,26 +508,20 @@ class MainActivity : ComponentActivity() {
         if (files==null) item { Small("Загрузка записей…") }
         else if (filtered.isEmpty() && !importing) item {
             Column(Modifier.padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Heading(listOf("Поездок пока нет","Нет записей повтора","Нет журналов ELM")[tab])
+                Heading(listOf("Поездок пока нет","Нет записей повтора","Нет журналов ELM","Нет избранных поездок")[tab])
                 Small(when(tab) {
                     0 -> "Подключи адаптер и нажми «Записать» на панели или импортируй CSV с телефона."
                     1 -> "Открой меню плеера и выбери «Записать фрагмент». После остановки он появится здесь."
+                    3 -> "Открой меню записи и выбери «В избранное»."
                     else -> "Проверь связь с адаптером на стоянке. Здесь появится журнал обмена с ELM327."
                 })
             }
         }
         if (active) item { Small("Для просмотра и импорта заверши текущий сеанс.") }
-        items(filtered) { f ->
-            Sheet {
-                Text(java.text.SimpleDateFormat("dd MMMM yyyy  ·  HH:mm:ss",java.util.Locale.forLanguageTag("ru")).format(java.util.Date(f.lastModified())),
-                    style=MaterialTheme.typography.titleMedium)
-                Small(f.name.substringBefore('-')+"  ·  "+(f.length()/1024)+" КБ"+
-                    if ("recovered" in f.name) " · восстановлено" else "")
-                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if (tab!=2) Button(onClick={play(f)},enabled=!active && !importing) { Text("Просмотр") }
-                    OutlinedButton(onClick={save(f)}) { Text("Экспорт CSV") }
-                }
-            }
+        items(filtered,key={it.name}) { f ->
+            JourneyRow(f,decoder,library,tab==2,filtered.first()==f,!active && !importing,
+                f.name in favoriteNames,{ library.favorite(f.name,f.name !in favoriteNames); stars++ },
+                { ms->play(f,ms) },{ save(f) })
         }
     }
 }

@@ -8,7 +8,10 @@ class Polling(
     private val clock: () -> Long, private val emit: (Sample) -> Unit,
     private val progress: (String) -> Unit,
     private val pace: Pace = Pace.NORMAL,
-    private val priority: Priority = Priority.DAILY
+    private val priority: Priority = Priority.DAILY,
+    private val vehicle: VehicleSession? = null,
+    private val publishVehicle: () -> Unit = {},
+    private val takeFaultRequest: () -> Boolean = { false }
 ) {
     private var target: Target? = null
     private var engine: Target? = null
@@ -17,6 +20,8 @@ class Polling(
     private val failures = mutableMapOf<String,Int>()
     private var protocol = ""
     val canProtocol get()=protocol
+    var hondaActive=false
+        private set
     private var first = true
 
     private fun exchange(cmd: String, address: Target?, timeout: Long, parse: (String) -> Sample): Sample {
@@ -69,7 +74,10 @@ class Polling(
             val data = try {
                 val p = Elm.parse(raw,q,dest?.rx ?: obdId)
                 packet = p
-                if (q=="0100") {
+                if (q=="03") {
+                    storedCodes(p.payload)
+                    null
+                } else if (q=="0100") {
                     supported(p.payload)
                     null
                 } else decoder.decode(p.rx,p.payload,q).also(validate)
@@ -79,6 +87,20 @@ class Polling(
             }
             Sample(Instant.EPOCH,Instant.EPOCH,0,0,dest?.tx ?: if (packet?.rx?.length==3) "7DF" else "18DB33F1",
                 packet?.rx.orEmpty(),q,packet?.payload.orEmpty(),raw,status,data)
+        }
+    }
+
+    // Private path: no raw or partial identity, calibration or freeze data enters either journal.
+    private fun readVehicle(session: VehicleSession, active: () -> Boolean) {
+        val ecu=checkNotNull(obdId)
+        engine?.let(::select)
+        session.process(ecu,publishVehicle) { query ->
+            if (!active()) throw IOException("Сеанс завершён")
+            check(allowed(query,honda,decoder,inspection=true))
+            val start=clock()
+            val raw=wire.command(query,3000L)
+            Thread.sleep(pace.delay(clock()-start))
+            Elm.parse(raw,query,ecu).payload
         }
     }
 
@@ -99,7 +121,13 @@ class Polling(
         val bus = "CAN "+(if (extended) "29" else "11")+" бит · "+(if (protocol in listOf("6","7")) "500" else "250")+" кбит/с"
         progress(bus)
         // Keep functional OBD polling on basic adapters. Pin its ECU when switching Honda headers.
-        val useHonda = honda && extended
+        if (!probeOnly && vehicle!=null) {
+            progress("Определение автомобиля")
+            readVehicle(vehicle,active)
+        }
+        val identity=vehicle?.snapshot()?.identity
+        val differentModel=identity?.maskedVin!=null && identity.model==null
+        val useHonda = honda && extended && !differentModel
         val pids = if (mask.status=="OK" && mask.rx==source.rx) supported(mask.payload).toMutableList()
             else mutableListOf()
         if (rpm.status=="OK" && "010C" !in pids) pids += "010C"
@@ -137,17 +165,33 @@ class Polling(
         val queries = pids.toMutableList()
         if (useHonda) queries += decoder.dids.keys.map { "22$it" }
         val cadence = Cadence(pace)
-        val rotation = if (useHonda && engine!=null) {
+        hondaActive=useHonda && engine!=null
+        val rotation = if (hondaActive) {
             Rotation(emptyList(),pollPlan(queries,decoder,priority))
         } else {
             val (fast,slow) = pids.partition { it in listOf("010C","010D","0105") }
             Rotation(fast,slow)
         }
         onReady()
-        val mode=if (useHonda && engine!=null) priority.title else "Только OBD"
+        val mode=if (hondaActive) priority.title else "Только OBD"
         progress("$mode · ${pace.title} · $bus")
         var consecutive = 0
         while (active()) {
+            if (vehicle?.busy==true) {
+                readVehicle(vehicle,active)
+                val updated=vehicle.snapshot().identity
+                if (hondaActive && updated?.maskedVin!=null && updated.model==null) {
+                    disabled += decoder.dids.keys.map { "22$it" }
+                    hondaActive=false
+                    progress("Только OBD · VIN не соответствует FK2")
+                }
+                continue
+            }
+            if (takeFaultRequest()) {
+                val fault=read("03")
+                Thread.sleep(cadence.pace.delay(fault.end-fault.start))
+                continue
+            }
             val q = rotation.next(disabled) ?: error("Нет поддерживаемых групп")
             val result = read(q)
             if (result.data!=null) {

@@ -168,7 +168,7 @@ class CoreTest {
         for (service in 0..255) {
             val prefix = "%02X".format(service)
             if (prefix !in listOf("01","22"))
-                for (suffix in listOf("","0C","2480")) assertFalse(allowed(prefix+suffix,true,decoder))
+                for (suffix in listOf("","0C","2480")) assertEquals(prefix+suffix=="03",allowed(prefix+suffix,true,decoder))
         }
 
         fun simulate(honda: Boolean, protocol: String, rejectHeader: Boolean = false) {

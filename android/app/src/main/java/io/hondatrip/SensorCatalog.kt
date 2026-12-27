@@ -72,10 +72,13 @@ private val titles = mapOf(
     "TCM_TPLONG" to "Точка контакта · долгосрочная", "TCM_TMGRREQ" to "Запрошенная передача",
     "TCM_TMGRACT" to "Включённая передача", "TCM_TRQACT" to "Крутящий момент",
     "TCM_NEW" to "Обороты двигателя", "TCM_NEIDLE" to "Целевые обороты холостого хода",
+    "TCM_FRCOEFGA" to "Общий коэффициент", "TCM_SLCTNWDTH" to "Ширина нейтрали",
+    "TCM_AMTFTBRK" to "Педаль тормоза", "TCM_HNDBRK" to "Стояночный тормоз",
+    "TCM_ABSACT" to "Работа ABS", "TCM_VSAACT" to "Работа VSA",
     "TCM_VBAMT" to "Напряжение блока коробки", "TCM_PCBTMP" to "Температура платы",
     "TCM_APSAMT" to "Положение педали газа", "TCM_AMTCRP" to "Ползущий режим",
     "TCM_FTBRKOR" to "Тормоз · сигнал ИЛИ", "TCM_FTBRKAND" to "Тормоз · сигнал И",
-    "TCM_SLCTNWDTH" to "Ширина нейтрали", "TCM_SHFTRWD" to "Положение D"
+    "TCM_SHFTRWD" to "Положение D"
 )
 
 private fun Field.shortTitle(): String = titles[key] ?: when {
@@ -85,6 +88,9 @@ private fun Field.shortTitle(): String = titles[key] ?: when {
     key.startsWith("TCM_SYNCPOSG") -> "Обучение синхронизации · ${key.last()}"
     key.startsWith("TCM_SYNCPOS") -> "Синхронизация · ${key.last()}"
     key.startsWith("TCM_AMTCLTP") -> "Обучение сцепления · точка ${key.last()}"
+    key.startsWith("TCM_FRCOEF") -> "Коэффициент трения №${key[key.lastIndex-1]}"
+    key.startsWith("TCM_SFTPOSGR") -> "Ход включения · передача ${key.last()}"
+    key.startsWith("TCM_SLCTPOSGR") -> "Выбор ряда · передача ${key.last()}"
     else -> label.trim().replace("  ", " ")
 }
 

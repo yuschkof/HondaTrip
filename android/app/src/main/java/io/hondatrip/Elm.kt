@@ -145,8 +145,9 @@ data class Target(val tx: String, val rx: String)
 fun physical(rx: String) = Target(if (rx.length==3) (rx.toInt(16)-8).toString(16).uppercase()
     else "18DA"+rx.takeLast(2)+"F1",rx)
 
-fun allowed(q: String, honda: Boolean, catalog: Decoder): Boolean =
-    q in obd || q=="0100" || (honda && q.startsWith("22") && q.drop(2) in catalog.dids)
+fun allowed(q: String, honda: Boolean, catalog: Decoder, inspection: Boolean=false): Boolean =
+    if (inspection) VehicleObd.allowed(q)
+    else q in obd || q=="0100" || q=="03" || (honda && q.startsWith("22") && q.drop(2) in catalog.dids)
 
 fun rpmMatches(before: Double?, after: Double?, other: Double?): Boolean {
     if (before==null || after==null || other==null || kotlin.math.abs(before-after)>80) return true
