@@ -11,6 +11,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,60 +23,81 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+@Composable internal fun amber()=if (paper.luminance()<.45f) Color(0xFFFFCB59) else Color(0xFF895800)
+
 @Composable internal fun ThermalCard(p: Panel, time: Long) {
     val w=p.warmup(time)
+    val ready=w.state==Heat.READY
+    val alert=w.state==Heat.CHECK || w.state==Heat.NO_DATA || w.state==Heat.OFF
+    // Replace the entire disclosure on a mode change, including a direct replay seek.
+    key(ready,alert) { WarmupPanel(w,ready,alert) }
+}
+
+@Composable private fun WarmupPanel(w: Warmup,ready: Boolean,alert: Boolean) {
     val color=when(w.state) {
         Heat.NO_DATA,Heat.OFF -> muted
-        Heat.COLD,Heat.CHECK -> accent
-        Heat.GENTLE,Heat.PARTIAL -> if (paper.luminance()<.45f) Color(0xFFFFCB59) else Color(0xFF895800)
+        Heat.CHECK -> accent
+        Heat.COLD,Heat.IDLE,Heat.START,Heat.GENTLE -> if (paper.luminance()<.45f) Color(0xFF9BCAFF) else Color(0xFF1C609E)
+        Heat.PARTIAL -> amber()
         Heat.READY -> if (paper.luminance()<.45f) Color(0xFF79E7A5) else Color(0xFF086B3D)
     }
     var info by remember { mutableStateOf(false) }
-    val brief=!compactText() && w.water!=null && w.state in listOf(Heat.READY,Heat.PARTIAL,Heat.GENTLE)
-    Surface(onClick={info=true},shape=MaterialTheme.shapes.large,color=sheet) {
-        Column(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=16.dp,vertical=10.dp),
-            verticalArrangement=Arrangement.Center) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
+    val idle=w.state==Heat.IDLE || w.state==Heat.COLD
+    var expanded by rememberSaveable { mutableStateOf(!ready) }
+    val small=compactText()
+    fun degrees(n: Int?)=n?.let { "$it°" } ?: "—"
+    val summary="ОЖ ${degrees(w.water)}   Масло ${degrees(w.oil)}"
+    Surface(shape=MaterialTheme.shapes.large,color=sheet) {
+        Column(Modifier.fillMaxWidth().clickable(role=Role.Button,
+            onClickLabel=if (expanded) "Свернуть прогрев" else "Развернуть прогрев") { expanded=!expanded }
+            .padding(horizontal=16.dp)) {
+            Row(Modifier.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text(w.state.title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,color=color)
-                if (brief) {
-                    Small("ОЖ ${w.water}°   Масло ${w.oil?.let { "$it°" } ?: "—"}")
-                    Spacer(Modifier.width(10.dp))
+                if (!expanded && !small && !alert) Small(summary)
+                if (expanded) IconButton(onClick={ info=true }) {
+                    Icon(Icons.Default.Info,"Как оценён прогрев",Modifier.size(20.dp),tint=muted)
                 }
-                Icon(androidx.compose.material.icons.Icons.Default.Info,"Как оценён прогрев",Modifier.size(20.dp),tint=muted)
+                Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null,tint=muted)
             }
-            if (brief) return@Column
-            Small(w.message)
-            if (w.target!=null) Small("Цель ХХ · ${w.target} об/мин")
-            Spacer(Modifier.height(12.dp))
-            if (compactText()) {
-                Temperature("Антифриз",w.water,color,fk2Heat.coolantReady,fk2Heat.coolantHigh)
-                Spacer(Modifier.height(12.dp))
-                Temperature("Масло",w.oil,color,fk2Heat.oilReady,fk2Heat.oilHigh)
-            } else Row(horizontalArrangement=Arrangement.spacedBy(20.dp)) {
-                Temperature("Антифриз",w.water,color,fk2Heat.coolantReady,fk2Heat.coolantHigh,Modifier.weight(1f))
-                Temperature("Масло",w.oil,color,fk2Heat.oilReady,fk2Heat.oilHigh,Modifier.weight(1f))
+            if (!expanded) {
+                if (small || alert) Text(if (alert) w.message else summary,Modifier.padding(bottom=12.dp),
+                    style=MaterialTheme.typography.bodySmall,color=muted)
+                return@Column
             }
+            Small(if (idle) "Антифриз ${degrees(w.water)}   ·   Масло ${degrees(w.oil)}" else w.message)
+            Spacer(Modifier.height(10.dp))
+            val first=if (idle) "Обороты" else "Антифриз"
+            val second=if (idle) "Цель ХХ" else "Масло"
+            @Composable fun readings(modifier: Modifier) {
+                WarmReading(first,if (idle) w.rpm else w.water,mint,if (idle) 1600 else fk2Heat.coolantReady,idle,modifier)
+                WarmReading(second,if (idle) w.target else w.oil,color,if (idle) 1600 else fk2Heat.oilReady,idle,modifier)
+            }
+            if (small) Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { readings(Modifier.fillMaxWidth()) }
+            else Row(horizontalArrangement=Arrangement.spacedBy(20.dp)) { readings(Modifier.weight(1f)) }
+            Spacer(Modifier.height(14.dp))
         }
     }
     if (info) AlertDialog(onDismissRequest={info=false},title={
         Column {
-            Text(w.target?.let { "Прогрев · цель ХХ $it об/мин" } ?: "Как оценён прогрев")
+            Text("Как оценён прогрев")
             Small(w.message)
         }
     },
-        text={Text("Обороты ХХ здесь задаёт ЭБУ. Плавный старт отмечаем после двух стабильных замеров при антифризе от ${fk2Heat.coolantCold} °C. В мороз и после долгой стоянки Honda советует несколько минут прогрева.\n\nДля VTEC READY нужны два замера масла от ${fk2Heat.oilReady} °C и антифриз от ${fk2Heat.coolantReady} °C. При остывании масла ниже ${fk2Heat.oilReadyExit} °C статус снимается.\n\nЭто ориентиры приложения. Они не подтверждают готовность коробки или включение VTEC. Следи за штатными индикаторами.",Modifier.verticalScroll(rememberScrollState()))},
+        text={Text("Цель холостого хода задаёт ЭБУ. Стабильность отмечаем после двух замеров при антифризе от ${fk2Heat.coolantCold} °C. В мороз и после долгой стоянки Honda советует несколько минут прогрева.\n\nЧастичный прогрев отмечаем после двух замеров масла от ${fk2Heat.oilPartial} °C. Для статуса «Прогрет» нужны два замера масла от ${fk2Heat.oilReady} °C при антифризе от ${fk2Heat.coolantReady} °C. При остывании масла ниже ${fk2Heat.oilReadyExit} °C статус снимается.\n\nЭто ориентиры приложения. Они не подтверждают готовность коробки или включение VTEC. Следи за штатными индикаторами.",Modifier.verticalScroll(rememberScrollState()))},
         confirmButton={ TextButton(onClick={info=false}) { Text("Понятно") } })
 }
 
-@Composable private fun Temperature(label: String,reading: Int?,color: Color,goal: Int,high: Int,modifier: Modifier=Modifier) {
+@Composable private fun WarmReading(label: String,reading: Int?,color: Color,goal: Int,rpm: Boolean,modifier: Modifier) {
     Column(modifier) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text(label,Modifier.weight(1f),color=muted,fontSize=13.sp)
-            Text(if (reading==null) "—" else "$reading°",color=ink,fontSize=20.sp,fontWeight=FontWeight.Bold)
+            Text(when { reading==null -> "—"; rpm -> "$reading"; else -> "$reading°" },
+                color=ink,fontSize=23.sp,fontWeight=FontWeight.Bold)
         }
         Box(Modifier.padding(top=5.dp).height(5.dp).fillMaxWidth().background(muted.copy(alpha=.13f),CircleShape)) {
-            if (reading!=null) Box(Modifier.fillMaxHeight().fillMaxWidth((reading/goal.toFloat()).coerceIn(.02f,1f))
-                .background(if (reading in goal..high) mint else color,CircleShape))
+            if (reading!=null && reading>0) Box(Modifier.fillMaxHeight().fillMaxWidth((reading/goal.toFloat()).coerceAtMost(1f))
+                .background(color,CircleShape))
         }
     }
 }

@@ -24,14 +24,14 @@ class PanelTest {
         check(Heat.COLD,100,frame(25,12,1290,1300))
         check(Heat.GENTLE,200,frame(25,12,1290,1300,10))
         check(Heat.GENTLE,300,frame(45,20,986,980))
-        assertTrue(m.accept(frame(48,23,948,936),400).display().message.startsWith("Можно"))
+        check(Heat.GENTLE,400,frame(48,23,948,936))
         check(Heat.GENTLE,500,frame(85,60))
         check(Heat.PARTIAL,600,frame(85,62))
         check(Heat.PARTIAL,700,frame())
         check(Heat.PARTIAL,800,frame(o=null))
         val ready=m.accept(frame(),900)
         assertEquals(Heat.READY,ready.display().state)
-        assertEquals("VTEC READY",ready.display().state.title)
+        assertEquals("Прогрет",ready.display().state.title)
         assertEquals(Heat.NO_DATA,ready.display(6000).state)
         assertEquals(Heat.READY,Panel(thermal=ready,paused=true).warmup(18000).state)
         check(Heat.READY,1000,frame(78,79))
@@ -46,15 +46,45 @@ class PanelTest {
         m.accept(frame(),0)
         assertEquals(Heat.READY,m.accept(frame(),1000).display().state)
         for (i in 1..5) assertEquals(Heat.READY,m.accept(frame(o=null),i*5000L).display().state)
-        assertEquals(Heat.GENTLE,m.accept(frame(o=null),28000).display().state)
+        assertEquals(Heat.NO_DATA,m.accept(frame(o=null),28000).display().state)
         m.accept(frame(),29000)
         assertEquals(Heat.CHECK,m.accept(frame()+("FI_WARN" to "ON"),30000).display().state)
         assertEquals(Heat.CHECK,m.accept(frame()+mapOf("FI_WARN" to "OFF","FI_OPSWR" to "ON"),31000).display().state)
         assertEquals(Heat.PARTIAL,m.accept(frame()+("FI_OPSWR" to "OFF"),40000).display().state)
         assertEquals(Heat.READY,m.accept(frame(),41000).display().state)
         assertEquals(Heat.OFF,m.accept(frame(rpm=0),42000).display().state)
-        assertEquals(Heat.GENTLE,m.accept(frame(o=null),43000).display().state)
+        assertEquals(Heat.NO_DATA,m.accept(frame(o=null),43000).display().state)
         assertEquals(Heat.NO_DATA,m.accept(emptyMap(),44000,listOf("FI_ECT")).display().state)
+    }
+
+    @Test fun idleToDrivingAndRestart() {
+        val monitor=ThermalMonitor()
+        fun state(t: Long,data: Map<String,String>)=monitor.accept(data,t).display().state
+        val stopped=frame(46,0,988,988)
+        assertEquals(Heat.COLD,state(0,frame(6,-4,1301,1300)))
+        assertEquals(Heat.GENTLE,state(1000,stopped))
+        assertEquals(Heat.IDLE,state(2000,stopped))
+        assertEquals(Heat.START,state(3000,frame(58,20,787,812,3)))
+        assertEquals(Heat.GENTLE,state(4000,frame(71,40,2061,710,66)))
+        repeat(2) { assertEquals(Heat.GENTLE,state(5000L+it,stopped)) }
+        assertEquals(Heat.OFF,state(6000,frame(rpm=0)))
+        repeat(2) { state(7000L+it,stopped) }
+        assertEquals(Heat.IDLE,monitor.accept(emptyMap(),8000).display().state)
+    }
+
+    @Test fun clutchTrendUsesContinuousSamplesAndTripClock() {
+        val points=(0..19).map { Point(it*1000L,49.0+it*25.0/19) }
+        val trend=clutchTrend(points,19000)!!
+        assertEquals(25,trend.change)
+        assertEquals(19000L,trend.duration)
+        assertTrue(trend.risingFast)
+        assertNull(clutchTrend(points,23000))
+        assertNull(clutchTrend(points+Point(24000,90.0),24000))
+        val cooling=clutchTrend(points+listOf(Point(24000,90.0),Point(25500,89.0)),25500)!!
+        assertEquals(-1,cooling.change)
+        assertFalse(cooling.risingFast)
+        assertEquals(1500L,cooling.duration)
+        assertEquals(20000L,clutchTrend(points+Point(21000,74.0),21000)!!.duration)
     }
 
     @Test fun archiveThermalReplay() {
@@ -84,7 +114,7 @@ class PanelTest {
                         println("trip ${i+1} $t ${w.state} ${w.water}/${w.oil}")
                         previous=w.state
                     }
-                    if (w.message.startsWith("Можно") && firstMove==null) firstMove=t
+                    if (w.state==Heat.START && firstMove==null) firstMove=t
                     total++
                 }
             }

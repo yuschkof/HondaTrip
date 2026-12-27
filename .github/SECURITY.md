@@ -1,8 +1,8 @@
 # Как проверить H-Shift
 
-## APK 1.3.0
+## APK 1.3.1
 
-Для [предварительной версии 1.3.0](https://github.com/yuschkof/HondaTrip/releases/tag/v1.3.0) используй файл `HondaTrip-1.3.0.apk`. SHA-256 APK приведён в заметках к выпуску. Проверь его отдельно от сертификата. Для проверки подписи выполни `java tools/VerifyApk.java HondaTrip-1.3.0.apk` в окружении, описанном ниже. Пакет `io.hondatrip`, код версии 5.
+Для [предварительной версии 1.3.1](https://github.com/yuschkof/HondaTrip/releases/tag/v1.3.1) используй файл `HondaTrip-1.3.1.apk`. SHA-256 APK приведён в заметках к выпуску. Проверь его отдельно от сертификата. Для проверки подписи выполни `java tools/VerifyApk.java HondaTrip-1.3.1.apk` в окружении, описанном ниже. Пакет `io.hondatrip`, код версии 6.
 
 ## APK 1.2.0
 

@@ -15,6 +15,23 @@ import kotlin.concurrent.thread
 
 fun now() = SystemClock.elapsedRealtime()
 data class Point(val time: Long, val value: Double)
+internal data class ClutchTrend(val points: List<Point>) {
+    val duration=points.last().time-points.first().time
+    val change=(points.last().value-points.first().value).toInt()
+    // Presentation cue, not an i-SHIFT overheat threshold.
+    val risingFast=duration>=5000 && change*1000L>=duration
+}
+
+internal fun clutchTrend(points: List<Point>,now: Long): ClutchTrend? {
+    val last=points.lastOrNull() ?: return null
+    if (now-last.time !in 0L until 4000L) return null
+    var start=points.lastIndex
+    while (start>0 && last.time-points[start-1].time<=20000 &&
+        points[start].time-points[start-1].time in 1L until 4000L) start--
+    if (last.time-points[start].time<1000) return null
+    return ClutchTrend(points.subList(start,points.size))
+}
+
 data class Meter(val value: String, val time: Long)
 data class Panel(
     val active: Boolean=false, val replay: Boolean=false, val ready: Boolean=false,
@@ -324,6 +341,7 @@ class TripService : Service() {
             error="$key • ${s.status}"
             val bad=decoder.fields.filter { it.group==key }.map { it.key }
             bad.forEach { values.remove(it) }
+            if ("TCM_CLTMP" in bad) plots.remove("TCM_CLTMP")
             thermal=monitor.accept(emptyMap(),sampleTime,bad)
             if (key=="2490") listOf("request_code","actual_code","gear_estimate","lever").forEach { values.remove(it) }
         }
@@ -340,7 +358,7 @@ class TripService : Service() {
             }
             for ((key,value) in data.values) {
                 values[key]=Meter(value,sampleTime)
-                if (key in listOf("TCM_CLTPOSRQ","TCM_CLTPOSACT","TCM_NEW","ECM_rpm","FI_NE","TCM_ECLAMT","speed_kmh")) {
+                if (key in listOf("TCM_CLTPOSRQ","TCM_CLTPOSACT","TCM_NEW","ECM_rpm","FI_NE","TCM_ECLAMT","TCM_CLTMP","speed_kmh")) {
                     val points=plots.getOrPut(key) { mutableListOf() }
                     points.add(Point(sampleTime,value.toDouble()))
                     while (points.size>300 || points.first().time < sampleTime-30000) points.removeAt(0)

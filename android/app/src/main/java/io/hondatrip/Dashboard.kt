@@ -382,10 +382,18 @@ internal fun Panel.delta(t: Long): String {
         }
         Metrics(3) {
             Metric("Передача",actual,color=blue)
-            Metric("Скольжение",v("TCM_ECLAMT"),"об/мин")
-            Metric("Нагрев",v("TCM_CLTMP"),"°C")
+            Metric("Скольжение",if (actual=="N") "—" else v("TCM_ECLAMT"),"об/мин")
+            Metric("Температура",v("TCM_CLTMP"),"°C")
         }
-        if (peak!=null) Small("Пик скольжения за 10 с · $peak об/мин")
+        val temperature=v("TCM_CLTMP")
+        val trend=clutchTrend(p.plots["TCM_CLTMP"].orEmpty(),time)
+        when {
+            temperature=="—" -> Small("Нет свежих данных о температуре")
+            trend==null -> Small("Ждём следующие замеры температуры")
+            else -> TemperatureTrend(trend)
+        }
+        if (actual=="N") Small("На нейтрали скольжение не оценивается")
+        else if (peak!=null) Small("Пик скольжения за 10 с · $peak об/мин")
         HorizontalDivider()
         Disclosure("Отклонение привода",p.delta(time)) {
             Metrics(2) {
@@ -401,6 +409,43 @@ internal fun Panel.delta(t: Long): String {
                 Metric("Питание TCM",v("TCM_VBAMT"),"В")
             }
             MetricLine("Педаль по TCM",v("TCM_APSAMT"),"°")
+        }
+    }
+}
+
+@Composable private fun TemperatureTrend(trend: ClutchTrend) {
+    val delta=trend.change
+    val seconds=(trend.duration+500)/1000
+    val text=when {
+        delta>0 -> "↗ +$delta °C"
+        delta<0 -> "↘ −${-delta} °C"
+        else -> "→ 0 °C"
+    }
+    val line=when {
+        trend.risingFast -> amber()
+        delta<0 -> mint
+        else -> muted
+    }
+    val points=trend.points
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants=true) {},
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1.45f)) {
+            Small("Температура за $seconds с")
+            Text(text,color=if (trend.risingFast) line else ink,style=MaterialTheme.typography.titleMedium)
+        }
+        if (points.size>=4) Canvas(Modifier.weight(1f).height(34.dp).padding(4.dp)) {
+            val low=points.minOf { it.value }
+            val high=points.maxOf { it.value }
+            val range=maxOf(28.0,high-low)
+            fun xy(point: Point)=Offset(size.width*(point.time-points.first().time)/trend.duration,
+                size.height*(.5f-((point.value-(low+high)/2)/range).toFloat()))
+            val path=Path()
+            points.forEachIndexed { i,point ->
+                val pos=xy(point)
+                if (i==0) path.moveTo(pos.x,pos.y) else path.lineTo(pos.x,pos.y)
+            }
+            drawPath(path,line,style=androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(),cap=StrokeCap.Round))
+            drawCircle(line,3.dp.toPx(),xy(points.last()))
         }
     }
 }
