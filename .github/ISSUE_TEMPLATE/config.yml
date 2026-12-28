@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Search the bilingual reference
+    url: https://yuschkof.github.io/HondaTrip/
+    about: Look up a parameter, code or learning stage before reporting a discrepancy.
+  - name: Security concerns
+    url: https://github.com/yuschkof/HondaTrip/security/policy
+    about: Read the reporting instructions before disclosing sensitive information.

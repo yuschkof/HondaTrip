@@ -1,0 +1,31 @@
+name: Reference correction / Поправка в справочнике
+description: Correct a translation, signal, code or technical finding.
+title: "[Reference] "
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Russian is fine. Do not attach VINs, personal logs, proprietary files or credentials.
+        Не прикладывай VIN, личные записи, закрытые материалы и пароли.
+  - type: textarea
+    id: field-1
+    attributes:
+      label: Entry / Материал
+      description: Page URL, language, signal key or fault code and module.
+    validations:
+      required: true
+  - type: textarea
+    id: field-2
+    attributes:
+      label: Correction / Поправка
+      description: Describe the current text and your proposed correction.
+    validations:
+      required: true
+  - type: textarea
+    id: field-3
+    attributes:
+      label: Evidence / Основание
+      description: Link a public source or summarize anonymized observations. Distinguish a hypothesis from a confirmed reading.
+    validations:
+      required: true

@@ -1,0 +1,31 @@
+name: Adapter compatibility / Совместимость
+description: Report a Bluetooth Classic ELM327 and vehicle combination.
+title: "[Adapter] "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Russian is fine. Do not attach VINs, personal logs, proprietary files or credentials.
+        Не прикладывай VIN, личные записи, закрытые материалы и пароли.
+  - type: textarea
+    id: field-1
+    attributes:
+      label: Vehicle / Автомобиль
+      description: Model year, market, engine and transmission. No VIN.
+    validations:
+      required: true
+  - type: textarea
+    id: field-2
+    attributes:
+      label: Adapter / Адаптер
+      description: Brand, model, Android version and H-Shift version.
+    validations:
+      required: true
+  - type: textarea
+    id: field-3
+    attributes:
+      label: Result / Результат
+      description: Profile, checks performed while parked and groups that answered. Include failures too.
+    validations:
+      required: true

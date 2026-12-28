@@ -1,0 +1,24 @@
+name: Feature request / Предложение
+description: Suggest an improvement to the Android app or the reference.
+title: "[Idea] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Russian is fine. Do not attach VINs, personal logs, proprietary files or credentials.
+        Не прикладывай VIN, личные записи, закрытые материалы и пароли.
+  - type: textarea
+    id: field-1
+    attributes:
+      label: Use case / Сценарий
+      description: What are you trying to understand or accomplish?
+    validations:
+      required: true
+  - type: textarea
+    id: field-2
+    attributes:
+      label: Proposal / Предложение
+      description: Describe the desired behaviour and any alternatives. Keep vehicle access read-only.
+    validations:
+      required: true

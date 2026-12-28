@@ -1,125 +1,141 @@
-<p align="center"><img src="docs/screenshots/h-shift.svg" width="76" alt=""></p>
+<p align="center"><img src="docs/screenshots/h-shift.svg" width="72" alt=""></p>
 <h1 align="center">H-Shift</h1>
-<p align="center"><strong>Двигатель и коробка i-SHIFT на одном экране</strong><br>
-Honda Civic 5D FK2 · Android 8+ · Bluetooth Classic ELM327</p>
-
 <p align="center">
-  <a href="https://github.com/yuschkof/HondaTrip/actions/workflows/android-release.yml"><img alt="Сборка и тесты Android" src="https://github.com/yuschkof/HondaTrip/actions/workflows/android-release.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/yuschkof/HondaTrip/actions/workflows/codeql.yml"><img alt="Анализ кода" src="https://github.com/yuschkof/HondaTrip/actions/workflows/codeql.yml/badge.svg?branch=main"></a>
+  <strong>See what the engine and i-SHIFT gearbox are doing together</strong><br>
+  Honda Civic 5D FK2 · Android 8+ · Bluetooth Classic ELM327
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/yuschkof/HondaTrip/releases/download/v1.5.0/HondaTrip-1.5.0.apk">Скачать APK 1.5.0</a></strong> · стабильная версия<br>
-  <a href="https://github.com/yuschkof/HondaTrip/releases">Все версии</a> · <a href="#elm327">Что уходит в машину</a> · <a href=".github/SECURITY.md">Как проверить APK</a>
+  <a href="https://github.com/yuschkof/HondaTrip/releases/latest"><img src="https://img.shields.io/github/v/release/yuschkof/HondaTrip?label=Android&amp;color=bb245d" alt="Android release"></a>
+  <a href="https://github.com/yuschkof/HondaTrip/actions/workflows/android-release.yml"><img src="https://github.com/yuschkof/HondaTrip/actions/workflows/android-release.yml/badge.svg?branch=main" alt="Android CI"></a>
+  <a href="https://github.com/yuschkof/HondaTrip/actions/workflows/reference.yml"><img src="https://github.com/yuschkof/HondaTrip/actions/workflows/reference.yml/badge.svg?branch=main" alt="Reference CI"></a>
+  <a href="https://github.com/yuschkof/HondaTrip/actions/workflows/codeql.yml"><img src="https://github.com/yuschkof/HondaTrip/actions/workflows/codeql.yml/badge.svg?branch=main" alt="CodeQL"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/code-MIT-195ca3" alt="MIT"></a>
 </p>
 
 <p align="center">
-  <a href="docs/screenshots/connect.png"><img src="docs/screenshots/connect.png" width="31%" alt="Выбор ELM327, профиля и записи для повтора"></a>
-  <a href="docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" width="31%" alt="Прогрев, передача, скольжение и температура сцепления"></a>
-  <a href="docs/screenshots/sensors.png"><img src="docs/screenshots/sensors.png" width="31%" alt="Датчики коробки, температура и проскальзывание сцепления"></a>
+  <strong><a href="https://github.com/yuschkof/HondaTrip/releases/latest">Download APK</a></strong> &nbsp; · &nbsp;
+  <strong><a href="https://yuschkof.github.io/HondaTrip/?lang=en">Interactive reference</a></strong> &nbsp; · &nbsp;
+  <a href="#elm327">What the app sends</a> &nbsp; · &nbsp;
+  <a href="README.ru.md">Русский</a>
 </p>
 
-На графике видно, какое положение сцепления запросила коробка и куда дошёл привод. Рядом можно вывести обороты двигателя, передачу, напряжение и температуры. Запись сохраняется на телефоне. После поездки её можно воспроизвести или экспортировать в CSV.
+<p align="center">
+  <a href="docs/screenshots/en-connect.png"><img width="31%" src="docs/screenshots/en-connect.png" alt="ELM327 connection and demo drives"></a>
+  <a href="docs/screenshots/en-read.png"><img width="31%" src="docs/screenshots/en-read.png" alt="Requested and actual clutch position during replay"></a>
+  <a href="docs/screenshots/en-learning.png"><img width="31%" src="docs/screenshots/en-learning.png" alt="Learned contact points and friction coefficients"></a>
+</p>
+<p align="center"><sub>H-Shift 1.5.0 · Pixel 9 display profile · Built-in demo, light theme</sub></p>
 
-В [1.5.0](android/releases/1.5.0.md) можно выбрать русский или английский язык, настроить панель Civic и проверить обновления в отдельной вкладке «Настройки». В панели раздельно раскрываются данные двигателя, смеси и привода сцепления.
+## Take a demo drive
 
-В [1.4.0](android/releases/1.4.0.md) появились [панель Civic](android/README.md#панель-civic), метки поездок и продолжение повтора с места остановки. В разделе [«Анализ»](android/README.md#анализ) можно посмотреть переключения и статусы обучения i-SHIFT, прочитать поддерживаемые коды OBD-II или сравнить отчёты HDS. Новые команды OBD-II проверены на имитаторе. Совместимость с конкретным адаптером и автомобилем требует проверки на стоянке.
+**No car or adapter required.** Open **D/R manoeuvres**, seek to **00:58** and choose **Sensors → Gearbox**. Compare the clutch position requested by the transmission with the actual position. Open **Analysis → i-SHIFT learning** to see the three contact points and friction coefficients. The screenshots above use the Android emulator.
 
-**Попробуй без машины.** Открой «Стоянку» или «Манёвры D/R». На скриншотах показан интерфейс предыдущей версии со встроенной записью. В «Настройки → Моя панель» можно собрать свои группы датчиков. Статус **«Прогрет»** отражает оценку по маслу и антифризу. В группе сцепления видны температура и её изменение за последние 20 секунд.
+H-Shift records engine and transmission readings on your phone. Mark a moment, replay it at your own pace or export a CSV. The app works offline. It contacts GitHub when you manually check for updates.
 
-## Первое подключение
+| What are you looking for? | Start here |
+| --- | --- |
+| A clutch that gets hot in traffic | [Clutch temperature](https://yuschkof.github.io/HondaTrip/?lang=en#signals/TCM_CLTMP) and [heat during manoeuvres](https://yuschkof.github.io/HondaTrip/?lang=en#guide/heat) |
+| A fault code from a scan | [Look up a code by module](https://yuschkof.github.io/HondaTrip/?lang=en#faults) or try [P19E7](https://yuschkof.github.io/HondaTrip/?lang=en#faults/i-SHIFT-P19E7) |
+| An explanation of clutch learning | [Contact points](https://yuschkof.github.io/HondaTrip/?lang=en#guide/learning) and [stage-specific HDS checks](https://yuschkof.github.io/HondaTrip/?lang=en#guide/exceptions) |
+| A shift that felt slow | [What the sample rate can tell you](https://yuschkof.github.io/HondaTrip/?lang=en#guide/shifts) |
 
-1. На стоянке подключи ELM327, выполни сопряжение в Android и закрой другие приложения, работающие с адаптером. Нужен Bluetooth Classic SPP. BLE и Wi-Fi не поддерживаются.
-2. Выбери адаптер. Профиль **Honda FK2** рассчитан на европейский Civic 5D 2007 года с двигателем R18A2 и i-SHIFT. Для других машин начни с **OBD-II**. В этом режиме доступны только стандартные параметры.
-3. Включи зажигание и нажми **«Проверить связь на стоянке»**. Посмотри, какие блоки ответили. Для постоянного опроса нажми **«Подключиться»**, для сохранения поездки — **«Записать»**. Настрой панель до начала движения.
+The [bilingual reference](https://yuschkof.github.io/HondaTrip/?lang=en) includes 271 parameters, 2,264 fault entries and 12 guides. Lookups run in your browser. The catalog covers more modules than the app can query directly.
 
-Для обновлений через Obtainium добавь [этот репозиторий](https://github.com/yuschkof/HondaTrip). [Перенос поездок из 1.1.0](android/README.md#установка-и-перенос) понадобится только для старого пакета `io.hondatrip.cloud`.
+## Connect your car
+
+1. Get the APK from [the latest stable release](https://github.com/yuschkof/HondaTrip/releases/latest). Check the file against the SHA-256 in the release notes. [APK verification](.github/SECURITY.md).
+2. While parked, pair a **Bluetooth Classic SPP** ELM327 in Android and close other apps using the adapter. BLE and Wi-Fi adapters are unsupported.
+3. Choose **Honda FK2** for the European 2007 Civic 5D with the R18A2 engine and i-SHIFT. Other vehicles can try **OBD-II** for supported standard parameters. The FK2 name alone does not establish compatibility.
+4. Turn on the ignition and check the connection while parked. Review which modules replied. Configure the dashboard before driving. Connect for live readings and start recording if you want a saved trip.
+
+### What you can inspect
+
+- **Dashboard** · Choose Civic or Detailed, arrange sensor groups and follow oil, coolant, gear, slip, fuel mixture and clutch temperature. The warm-up indicator is an estimate.
+- **Replay** · Seek to a timestamp, change playback speed, add bookmarks and review the clutch trace. Missing data stays missing. The interval between samples is not the duration of a shift.
+- **Analysis** · Check learning status, compare imported HDS reports, inspect electrical and climate readings, or look up a code. Shift timing registers are provisional. ABS and VSA data come indirectly from the transmission.
+- **Settings** · Choose English or Russian, change polling priorities and check for stable updates. [Obtainium](https://github.com/ImranR98/Obtainium) users can track this repository.
 
 <a id="elm327"></a>
-## Что H-Shift отправляет через ELM327
+## What the app sends over ELM327
 
-**Android-приложение запрашивает показания. Оно не стирает ошибки, не меняет настройки ЭБУ, не запускает обучение сцепления и не управляет приводами.** Слово «Команда» на графике означает задание, которое выдала **сама коробка**. Телефон читает его вместе с фактическим положением.
+**Read-only vehicle access.** H-Shift does not clear faults, code modules, actuate hardware, run clutch learning or flash firmware. A clutch command on a chart is the target set by the transmission itself. Replay never sends data from a file to the car.
 
-| Что получает запрос | Пример | Что происходит |
+| Destination | Example | Purpose |
 | --- | --- | --- |
-| Адаптер ELM327 | `ATZ` | Перезапускается адаптер. ЭБУ автомобиля не перезапускается. |
-| Двигатель, OBD-II | `01 0C` | Блок сообщает текущие обороты. |
-| Сохранённые коды OBD-II | `03` | Однократное чтение по кнопке «Анализ → Коды ошибок». |
-| Сведения об автомобиле | `09 02` | При обычном подключении проверяется поддержка VIN. Полный номер не сохраняется. |
-| Самопроверки и стоп-кадр | `01 01`, `02 02 00` | Дополнительное чтение по кнопке на стоянке вне записи поездки. |
-| Коробка, профиль FK2 | `22 24 D0` | Читается группа датчиков сцепления. Положительный ответ начинается с `62 24 D0`. |
+| Adapter | `ATZ` | Restarts the adapter only |
+| Engine | `01 0C` | Reads engine speed |
+| OBD-II | `03` | Requests stored codes on demand |
+| Identification | `09 02` | Checks VIN support and reads the vehicle ID on normal connection. The full VIN is not saved. |
+| Readiness and freeze frame | `01 01`, `02 02 00` | Optional checks while parked outside recording |
+| FK2 transmission | `22 24 D0` | Reads the clutch group. A positive response begins with `62 24 D0`. |
 
-После проверки связи доступна отдельная [проверка приёма CAN](android/README.md#проверка-на-стоянке). Она не запрашивает датчики и не сохраняет сырые кадры.
-
-**Как проверить свой сеанс.** После отключения открой «Поездки → ELM» и экспортируй CSV. В `request_hex` записана строка, отправленная адаптеру, в `elm_raw` — его ответ. В журнал попадает и проверка связи до начала записи. Из журнала и CSV поездки исключён дополнительный обмен при определении машины, чтении расширенного отчёта OBD-II и стоп-кадра. Импортированные [проверки HDS](android/README.md#анализ) обрабатываются локально.
+The normal connection, stored-code scan and optional OBD reports are separate operations. The enhanced OBD checks were tested on a simulator and still need confirmation on the vehicle. Direct i-SHIFT and ABS fault reads are unverified. The optional passive CAN check does not poll sensors or store raw frames.
 
 <details>
-<summary><strong>Полный список команд адаптера, адресов и запросов к ЭБУ</strong></summary>
+<summary><strong>Adapter settings, supported requests and protocol limits</strong></summary>
 
-### Настройка адаптера
+### Adapter setup
 
-| Команды | Для чего нужны |
+| Commands | Purpose |
 | --- | --- |
-| `ATZ` → `ATE0` → `ATL0` → `ATS0` → `ATH1` | Перезапуск ELM, отключение эха, переводов строки и пробелов, показ заголовков CAN |
-| `ATCAF1`, `ATCFC1` | Форматирование CAN и автоматическая отправка служебных кадров Flow Control для приёма длинных ответов ISO-TP |
-| `ATSP0`, затем после первых двух запросов `ATDPN` | Автоопределение и чтение номера протокола. Опрос продолжается только для CAN 6, 7, 8 или 9 |
-| `ATCP18`, `ATSHDA10F1`, `ATCRA18DAF110` | Старший байт заголовка, адрес запроса двигателя `18DA10F1` и фильтр его ответов `18DAF110` |
-| `ATSHDA1EF1`, `ATCRA18DAF11E` | Адрес запроса i-SHIFT `18DA1EF1` и фильтр ответов `18DAF11E` |
+| `ATZ` → `ATE0` → `ATL0` → `ATS0` → `ATH1` | Reset adapter, disable echo, line feeds and spaces, show headers |
+| `ATCAF1`, `ATCFC1` | CAN formatting and automatic flow control for ISO-TP |
+| `ATSP0`, then `ATDPN` | Detect the protocol and read it after the initial queries. Polling continues for CAN protocols 6–9. |
+| `ATCP18`, `ATSHDA10F1`, `ATCRA18DAF110` | Engine request header and response filter for ECU 10 |
+| `ATSHDA1EF1`, `ATCRA18DAF11E` | i-SHIFT header and filter |
 
-Первый запрос к двигателю идёт по стандартному адресу OBD. Для адресного чтения OBD на 29-битной шине приложение берёт адрес из ответа `18DAF1xx` и задаёт `ATSHDAxxF1` и `ATCRA18DAF1xx`. В таблице показан случай `xx = 10`. Если ELM отклоняет настройку адреса при проверке групп Honda, приложение возвращает настройки адаптера через `ATD`, повторяет `ATE0 ATL0 ATS0 ATH1 ATCAF1`, выбирает `ATSP7` или `ATSP9` и оставляет только OBD.
+The first engine request uses standard OBD addressing. The app derives the ECU address for directed reads from the 29-bit reply. If the adapter rejects Honda addressing, H-Shift restores adapter defaults with `ATD`, reapplies `ATE0 ATL0 ATS0 ATH1 ATCAF1` and selects `ATSP7` or `ATSP9` for OBD-only polling.
 
-### Стандартные запросы OBD-II
+### Standard OBD-II
 
-Сначала идут `010C` и `0100`. Дальше приложение опрашивает доступные параметры по одному. Первый байт `01` означает чтение текущих данных. Например, `0104` читает нагрузку двигателя. Отдельная команда `04` для сброса ошибок не отправляется.
-
-| Запрос | Значение |
+| Requests | Data |
 | --- | --- |
-| `0100` | Маска поддерживаемых параметров 01–20 |
-| `0104`, `0105` | Нагрузка двигателя и температура антифриза |
-| `0106`, `0107` | Краткосрочная и долгосрочная топливные коррекции |
-| `010B`, `010C`, `010D` | Давление во впуске, обороты и скорость |
-| `010E`, `010F` | Опережение зажигания и температура воздуха на впуске |
-| `0110`, `0111` | Массовый расход воздуха и положение дросселя |
-| `03` | Вне регулярного опроса. Принимается ответ выбранного ЭБУ OBD-II с префиксом `43`, счётчиком и парами байтов. Прямого запроса кодов i-SHIFT и ABS нет. |
-| `0900`, `0902` | Поддержка идентификации и чтение VIN после определения протокола. Проверка адаптера, замер скорости и пассивный CAN пропускают этот шаг. |
-| `0900`, `0904`, `0906` | По запросу пользователя читаются доступные номера калибровок и CVN. |
-| `0100`, `0120`, `0140` → `0101`, `0141`, `0121`, `0130`, `0131`, `014D`, `014E` | Маски поддержки, Check Engine, готовность и счётчики блока. |
-| `020000`, `020200` → `020400`, `020500`, `020600`, `020700`, `020B00`, `020C00`, `020D00`, `020F00`, `021000`, `021100` | Только поддерживаемые поля первого стоп-кадра, если блок указал причину. |
+| `010C`, `0100` | Initial RPM and support mask. Supported fields are then read individually. |
+| `0104`, `0105`, `0106`, `0107` | Engine load, coolant and fuel trims |
+| `010B`, `010C`, `010D`, `010E`, `010F`, `0110`, `0111` | Intake pressure, RPM, speed, timing, air temperature, air flow and throttle |
+| `03` | Stored codes from the selected ECU. The reply starts with `43`. |
+| `0900`, `0902` | VIN support and identification. Skipped for connection checks, benchmarking and passive CAN. |
+| `0900`, `0904`, `0906` | Calibration IDs and CVNs on request |
+| `0100`, `0120`, `0140` → `0101`, `0141`, `0121`, `0130`, `0131`, `014D`, `014E` | Support masks, MIL, readiness and counters |
+| `020000`, `020200` → `020400`, `020500`, `020600`, `020700`, `020B00`, `020C00`, `020D00`, `020F00`, `021000`, `021100` | Supported data from the first freeze frame when the ECU reports a cause |
 
-### Дополнительно для Honda FK2 на CAN 29 бит
+### Honda FK2 on 29-bit CAN
 
-Сервис `22` читает данные по идентификатору (DID). При проверке связи приложение повторно запрашивает доступные обороты и пробует `2224D0`, `222480`, `222490`, `222610`, `222663`. Кнопка проверки на этом завершает опрос. При обычном подключении для цикла разрешены следующие группы.
+The connection check retries supported RPM and probes `2224D0`, `222480`, `222490`, `222610` and `222663`. Only a normal connection continues with repeated reads.
 
-| Блок | Запросы целиком |
+| Module | Permitted group reads |
 | --- | --- |
 | i-SHIFT | `222480` `222481` `222490` `2224D0` `2224D1` `2224D2` `2224D3` `2224D5` |
 | PGM-FI | `222610` `222611` `222612` `222613` `222660` `222661` `222662` `222663` `222664` `222665` `222666` `222668` `22266F` `222670` |
 
-В списке нет сервисов очистки ошибок (`04`, `14`), перезапуска ЭБУ (`11`), записи (`2E`), управления выходами (`2F`) и запуска процедур (`31`). Воспроизведение CSV работает локально. Строки из файла не отправляются машине.
-
-Справочники протоколов — [ELM327 AT Commands](https://cdn.sparkfun.com/assets/4/e/5/0/2/ELM327_AT_Commands.pdf), [параметры OBD-II](https://www.csselectronics.com/pages/obd2-pid-table-on-board-diagnostics-j1979), [диагностические сервисы UDS](https://uds.readthedocs.io/en/latest/pages/knowledge_base/service.html). Адреса и группы конкретной машины заданы в [профиле FK2](profiles/honda-fk2-ishift.json).
+[Request filter](android/app/src/main/java/io/hondatrip/Elm.kt) · [Polling](android/app/src/main/java/io/hondatrip/Polling.kt) · [Tests](android/app/src/test/java/io/hondatrip/CoreTest.kt) · [Vehicle profile](profiles/honda-fk2-ishift.json)
 
 </details>
 
-Опрос создаёт трафик на шине. У дешёвых адаптеров могут пропадать ответы. Начни с бережного режима и проверяй связь на стоянке. При повторных ошибках приложение снижает частоту, при тайм-ауте закрывает соединение. Совместимость с любым адаптером или другим ЭБУ гарантировать нельзя.
+After disconnecting, export the ELM log from Trips. `request_hex` is the adapter request and `elm_raw` is the response. The log includes the connection check, but excludes the separate identification, enhanced OBD and freeze-frame exchanges. Review timestamps and identifiers before sharing any export.
 
-[Код опроса](android/app/src/main/java/io/hondatrip/Polling.kt) · [Фильтр запросов](android/app/src/main/java/io/hondatrip/Elm.kt) · [Тест команд, отправляемых адаптеру](android/app/src/test/java/io/hondatrip/CoreTest.kt) · [Интервалы опроса](android/README.md#скорость-опроса)
+## Build and contribute
 
-## Как проверить сборку
+Clone the whole repository. Open `android/` in Android Studio or set `JAVA_HOME` and `ANDROID_HOME` for JDK 17 or 21, Android SDK Platform 36 and Build Tools 35.0.0.
 
-- **Доступ к данным.** С 1.5.0 [манифест](android/app/src/main/AndroidManifest.xml) включает `INTERNET` для ручной проверки стабильной версии на GitHub. Фоновых проверок нет. Поездки и журналы ELM хранятся локально. Перед отправкой CSV проверь даты и содержимое.
-- **Проверки на GitHub.** [Сборка Android](.github/workflows/android-release.yml) запускает тесты, Android Lint и сверку декодера на архивных записях. [Проверка APK](tools/VerifyApk.java) проверяет пакет, флаг отладки и список разрешений. [CodeQL](.github/workflows/codeql.yml) анализирует код Android.
-- **Подпись.** У APK 1.5.0 пакет `io.hondatrip` и [сертификат от версии 1.0.0](android/signing.sha256). Сборки из pull request получают отдельный пакет `io.hondatrip.dev` и временный ключ. [Проверка подписи и содержимого APK](.github/SECURITY.md).
+```sh
+cd android
+./gradlew testDebugUnitTest assembleDebug lintDebug
+```
 
-## Разработка и данные
+On Windows, use `.\gradlew.bat`. The debug package is `io.hondatrip.dev` and installs alongside `io.hondatrip`. Release signing is separate. [Release history](https://github.com/yuschkof/HondaTrip/releases) · [Signing certificate](android/signing.sha256)
 
-[Руководство разработчика](docs/DEVELOPMENT.md) · [Архитектура](docs/ARCHITECTURE.md) · [Состояние проекта](docs/PROJECT_STATE.md) · [Инструкции для агентов](AGENTS.md)
-
-| Каталог | Содержимое |
+| Directory | Contents |
 | --- | --- |
-| [android](android/README.md) | Сборка, настройка панели, прогрев и формат CSV |
-| [profiles](profiles/) | Адреса блоков и [таблица 241 сигнала](profiles/Honda-signals.csv) |
-| [windows](docs/HondaTrip.md) | Регистратор для ноутбука с интерфейсом HIM |
-| [tools](tools/) и [samples](samples/) | Декодеры, тестовые записи и отчёты. [Как воспроизвести проверку](docs/analysis.md) |
+| [android](android/README.md) | Kotlin and Compose app, vehicle connection, dashboard and replay |
+| [site](site/README.md) | Static bilingual reference, evidence and publishing workflow |
+| [profiles](profiles/) | Vehicle definitions, sensor help and fault catalogs |
+| [windows](docs/HondaTrip.md) | Separate Windows logger for HIM |
+| [tools](tools/) and [samples](samples/) | Decoders, APK verifier and regression fixtures |
 
-Независимый проект для Civic FK2. С Honda Motor Co. не связан.
+[Contributing](CONTRIBUTING.md) · [Report a bug](https://github.com/yuschkof/HondaTrip/issues/new/choose) · [Architecture (RU)](docs/ARCHITECTURE.md) · [Developer guide (RU)](docs/DEVELOPMENT.md)
+
+## License
+
+Original project code is available under the [MIT License](LICENSE). Third-party components, diagnostic data, trademarks, images and recordings are outside this grant. H-Shift is an independent project with no affiliation to Honda Motor Co.

@@ -1,4 +1,20 @@
-# Как проверить H-Shift
+# Security and APK verification
+
+[По-русски](#проверка-apk)
+
+## Reporting a security issue
+
+Do not publish vulnerability details, personal trip logs, vehicle IDs, adapter addresses, signing material or credentials. If GitHub offers private vulnerability reporting for this repository, use it. Otherwise ask [the maintainer](https://github.com/yuschkof) for a private contact channel in an issue without disclosing the details. For ordinary bugs use the [issue forms](https://github.com/yuschkof/HondaTrip/issues/new/choose).
+
+## Verify the Android app
+
+1. Download the APK from [official releases](https://github.com/yuschkof/HondaTrip/releases/latest). Compare its SHA-256 with that release's notes.
+2. Check the package name and signer. The stable package is `io.hondatrip`. Pull request and debug builds use `io.hondatrip.dev` and a different key. The [pinned certificate digest](../android/signing.sha256) and file hash describe different things.
+3. With a JDK and Android SDK Build Tools installed, follow the setup below and use the verifier from the corresponding release tag. For example, for v1.5.0 run `java tools/VerifyApk.java HondaTrip-1.5.0.apk` from the repository root. Stop if verification fails.
+
+The manual GitHub update check needs internet access. Trips and adapter logs are stored locally. The [request filter](../android/app/src/main/java/io/hondatrip/Elm.kt) restricts the Android app to read-only vehicle access.
+
+## Проверка APK
 
 ## APK 1.5.0
 

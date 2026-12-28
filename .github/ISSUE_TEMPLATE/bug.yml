@@ -1,0 +1,31 @@
+name: Bug report / Ошибка
+description: Unexpected behaviour in the app or website.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Russian is fine. Do not attach VINs, personal logs, proprietary files or credentials.
+        Не прикладывай VIN, личные записи, закрытые материалы и пароли.
+  - type: textarea
+    id: field-1
+    attributes:
+      label: Environment / Окружение
+      description: App version, phone, Android and language, or browser and site URL.
+    validations:
+      required: true
+  - type: textarea
+    id: field-2
+    attributes:
+      label: Steps / Как повторить
+      description: Give steps using a demo trip or while parked.
+    validations:
+      required: true
+  - type: textarea
+    id: field-3
+    attributes:
+      label: Expected and actual / Ожидание и результат
+      description: What did you expect and what happened instead?
+    validations:
+      required: true
