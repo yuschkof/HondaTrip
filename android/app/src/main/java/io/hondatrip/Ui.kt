@@ -357,7 +357,6 @@ internal object Ui {
     val adaptationPaused get() = if (english) "Clutch ≥ 250 °C · TPLONG adaptation paused" else "Сцепление ≥ 250 °C · адаптация TPLONG на паузе"
     val clutchOverheat get() = if (english) "Clutch overheating ≥ 300 °C · creep disabled (P19E6 threshold)" else "Перегрев сцепления ≥ 300 °C · ползучий режим отключён (порог P19E6)"
     val criticalClutchOverheat get() = if (english) "Critical clutch overheating ≥ 400 °C (P2787 threshold)" else "Критический перегрев сцепления ≥ 400 °C (порог P2787)"
-    val actuatorMismatch get() = if (english) "Clutch actuator deviation exceeds 0.50 mm" else "Отклонение привода сцепления больше 0,50 мм"
     val lowTcmSupply get() = if (english) "TCM supply below 12.0 V with engine running" else "Питание TCM ниже 12,0 В при работающем двигателе"
     val tcmVoltageDrop get() = if (english) "TCM voltage more than 1.0 V below engine ECU voltage" else "Напряжение на TCM ниже, чем на ЭБУ двигателя, более чем на 1,0 В"
     val command get() = if (english) "Command" else "Команда"

@@ -488,8 +488,6 @@ internal fun Panel.iShiftWarnings(t: Long): List<String> = buildList {
             temp>=240 -> add(Ui.hotFade)
         }
     }
-    val delta=actuatorDelta(t)
-    if (delta!=null && delta>BigDecimal("0.50")) add(Ui.actuatorMismatch)
     val supply=recent(t,"TCM_VBAMT") ?: return@buildList
     val volts=supply.value.toBigDecimalOrNull() ?: return@buildList
     val rpm=recent(t,rpmKey())?.value?.toDoubleOrNull()

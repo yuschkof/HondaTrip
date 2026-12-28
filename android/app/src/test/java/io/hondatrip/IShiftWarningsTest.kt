@@ -18,15 +18,12 @@ class IShiftWarningsTest {
         }
     }
 
-    @Test fun actuatorNeedsSameReplyAndStrictlyOverHalfAMillimetre() {
-        fun warnings(actual: String,time: Long=now)=panel("TCM_CLTPOSRQ" to Meter("4.10",now),
-            "TCM_CLTPOSACT" to Meter(actual,time)).iShiftWarnings(now)
-        assertTrue(warnings("4.60").isEmpty())
-        assertTrue(warnings("3.60").isEmpty())
-        assertEquals(listOf(Ui.actuatorMismatch),warnings("4.61"))
-        assertEquals(listOf(Ui.actuatorMismatch),warnings("3.59"))
-        assertTrue(warnings("4.61",now-1).isEmpty())
-        assertTrue(warnings("—").isEmpty())
+    @Test fun actuatorLagIsDisplayedWithoutWarning() {
+        for (actual in listOf("0.00","4.49","5.51","10.00")) {
+            val p=panel("TCM_CLTPOSRQ" to Meter("5.00",now),"TCM_CLTPOSACT" to Meter(actual,now))
+            assertNotEquals("—",p.delta(now))
+            assertTrue(p.iShiftWarnings(now).isEmpty())
+        }
     }
 
     @Test fun lowSupplyNeedsFreshRunningEngine() {
@@ -56,7 +53,7 @@ class IShiftWarningsTest {
             "TCM_CLTPOSACT" to Meter("5",now),"TCM_VBAMT" to Meter("11",now),
             "FI_VB" to Meter("13",now),"FI_NE" to Meter("800",now))
         val warnings=p.iShiftWarnings(now+3999)
-        assertEquals(listOf(Ui.criticalClutchOverheat,Ui.actuatorMismatch,Ui.lowTcmSupply,Ui.tcmVoltageDrop),warnings)
+        assertEquals(listOf(Ui.criticalClutchOverheat,Ui.lowTcmSupply,Ui.tcmVoltageDrop),warnings)
         assertTrue(p.iShiftWarnings(now+4000).isEmpty())
         assertEquals(warnings,p.copy(replay=true,paused=true,refreshed=now).iShiftWarnings(now+4000))
         assertTrue(p.iShiftWarnings(now-1).isEmpty())
@@ -79,7 +76,7 @@ class IShiftWarningsTest {
             }
             return seen
         }
-        assertEquals(setOf(Ui.actuatorMismatch),warnings("shift.tsv"))
-        assertEquals(setOf(Ui.actuatorMismatch,Ui.lowTcmSupply),warnings("parking.tsv"))
+        assertTrue(warnings("shift.tsv").isEmpty())
+        assertEquals(setOf(Ui.lowTcmSupply),warnings("parking.tsv"))
     }
 }
