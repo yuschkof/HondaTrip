@@ -5,7 +5,10 @@ import re
 import sys
 
 root = Path(sys.argv[1])
-assert {p.name for p in root.iterdir()} == {'index.html','icon.svg','app.js','style.css','clutch.svg'}
+assert {p.name for p in root.iterdir()} == {
+    'index.html','icon.svg','app.js','style.css','clutch.svg',
+    'research.html','research.css','research.js'
+}
 html = (root/'index.html').read_text(encoding='utf-8')
 data = json.loads(html.split('id="data" type="application/json">')[1].split('</script>')[0])
 signals = {x['id']:x for x in data['signals']}
@@ -18,7 +21,29 @@ assert len([x for x in codes.values() if x['group']=='i-SHIFT'])==61
 js = (root/'app.js').read_text(encoding='utf-8')
 exceptions = re.search("const allowed = '([^']+)'",js).group(1).split()
 assert len(set(exceptions))==29 and all('i-SHIFT-'+x in codes for x in exceptions)
-assert not re.search(r'FK2-\d{8}-|[A-Z]:[\\/]Users[\\/]|HDS-Research\.zip|[A-Z0-9]{3}FK2[A-Z0-9]{11}',html)
+study = (root/'research.html').read_text(encoding='utf-8')
+script = (root/'research.js').read_text(encoding='utf-8')
+assert not re.search(r'FK2-\d{8}-|[A-Z]:[\\/]Users[\\/]|HDS-Research\.zip|[A-Z0-9]{3}FK2[A-Z0-9]{11}|time_utc_plus4|\d\d:\d\d:\d\d\.\d{3}',html+study+script)
+assert 'research.html' in js and '%%DATA%%' not in study
+assert '$' not in study and not re.search(r'\$(?!\{)', script)
+assert re.findall(r'<section id="(\w+)">',study) == [
+    'shifts','thermal','friction','ramps','internals','community','hds','tuning']
+for anchor in re.findall(r'href="#(\w+)"', study):
+    assert f'id="{anchor}"' in study, anchor
+research = json.loads(study.split('id="data" type="application/json">')[1].split('</script>')[0])
+bundle = research['bundle']
+assert {k:len(v) for k,v in bundle.items()} == dict(maps=11,braking=8,ramps=5,rpj4050_t1_t8=8)
+for group, entries in bundle.items():
+    for entry in entries:
+        for grid in ([entry] if group == 'rpj4050_t1_t8' else [entry[k] for k in ('v3350','v3270','v3360')]):
+            assert len(grid['grid']) == len(grid['y']) == grid['h']
+            assert all(len(row) == len(grid['x']) == grid['w'] for row in grid['grid'])
+assert len(research['live3160']) == 210
+assert all(len(row)==5 and all(isinstance(n,(float,int)) for n in row) for row in research['live3160'])
+assert len(research['dids']) == 451 and len({r['did'] for r in research['dids']}) == 15
+assert [d['idx'] for d in research['dtcs']] == list(range(1,78))
+assert [research['dtcs'][i]['code'] for i in (0,-1)] == ['P0562','P0666']
+print('Study links, maps, DID, DTC and scatter data OK')
 for article in data['guide']:
     assert article['paragraphs']
     for key in article['links']:

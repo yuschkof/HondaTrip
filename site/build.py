@@ -74,6 +74,12 @@ EXTRA = {
     'FI_ACRPS': ('A/C pressure sensor voltage',['Sensor voltage, not pressure in bar.','Напряжение датчика давления кондиционера, в вольтах.'])
 }
 
+def render(dest, filename, data):
+    template = (HERE/filename).read_text(encoding='utf-8')
+    blob = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(',', ':')).replace('<', r'\u003c')
+    (dest/filename).write_text(template.replace('%%DATA%%', blob), encoding='utf-8')
+
+
 def build(dest, tag):
     if not re.fullmatch(r'v\d+\.\d+\.\d+',tag):
         raise ValueError('Expected a stable version tag')
@@ -98,12 +104,11 @@ def build(dest, tag):
             if not any(x['id']==key for x in data['signals']+faults):
                 raise ValueError(f'Unknown reference {key}')
     dest.mkdir(parents=True,exist_ok=True)
-    for filename in ['app.js','style.css','clutch.svg']:
+    for filename in ['app.js','style.css','clutch.svg','research.js','research.css']:
         shutil.copyfile(HERE/filename,dest/filename)
     shutil.copyfile(ROOT/'docs/screenshots/h-shift.svg',dest/'icon.svg')
-    template = (HERE/'index.html').read_text(encoding='utf-8')
-    blob = json.dumps(data,ensure_ascii=False,separators=(',',':')).replace('<',r'\u003c')
-    (dest/'index.html').write_text(template.replace('%%DATA%%',blob),encoding='utf-8')
+    render(dest, 'index.html', data)
+    render(dest, 'research.html', json.loads((HERE/'research.json').read_text(encoding='utf-8')))
     print(tag, len(data['signals']), 'signals,', len(faults), 'faults,', len(articles), 'articles')
 
 if __name__ == '__main__':

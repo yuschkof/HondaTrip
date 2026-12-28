@@ -42,6 +42,7 @@ jobs:
           set -euo pipefail
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           node --check site/app.js
+          node --check site/research.js
           python3 site/build.py _site "$tag"
           python3 site/check.py _site
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

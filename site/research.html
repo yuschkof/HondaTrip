@@ -1,0 +1,834 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Как работает i-SHIFT · Honda Civic 5D FK2 · H-Shift</title>
+  <meta name="description" content="Карты переключений Honda Civic 5D FK2, модели температуры и трения сцепления, F-CAN, справочники DID и DTC, архитектура HDS.">
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="research.css">
+  <script src="research.js" defer></script>
+</head>
+<body>
+  <header><div class="wrap bar">
+    <a class="brand" href="index.html?lang=ru"><img src="icon.svg" width="37" height="37" alt="">H-Shift</a>
+    <a href="index.html?lang=ru#guide">Справочник</a>
+    <a class="github" href="https://github.com/yuschkof/HondaTrip">GitHub ↗</a>
+    <a id="download" href="https://github.com/yuschkof/HondaTrip/releases/latest">Скачать APK ↗</a>
+  </div></header>
+  <main class="wrap">
+    <div id="overview" class="hero">
+      <div class="intro">
+        <div class="eyebrow">Honda Civic 5D · FK2 &nbsp; / &nbsp; R18A2</div>
+        <h1>Как работает i-SHIFT</h1>
+        <p>Когда робот переключит передачу и как изменится температура сцепления? Сравни карты RPJ-3360 с другими версиями и проверь расчёты на четырёх симуляторах.</p>
+        <a class="start" href="#shifts">Сравнить прошивки ↓</a>
+        <a href="#internals">Момент, CAN и DTC</a>
+      </div>
+      <img class="drawing" src="clutch.svg" alt="" width="450" height="235">
+    </div>
+    <nav aria-label="Разделы исследования">
+      <a href="#overview">Обзор</a>
+      <a href="#shifts">Передачи</a>
+      <a href="#thermal">Нагрев</a>
+      <a href="#friction">Трение</a>
+      <a href="#ramps">Плавность и DID</a>
+      <a href="#internals">CAN и защиты</a>
+      <a href="#community">Civic-Club</a>
+      <a href="#hds">HDS</a>
+      <a href="#tuning">Тюнинг</a>
+    </nav>
+    <noscript>Для симуляторов и поиска по таблицам включи JavaScript.</noscript>
+    <div class="evidence">
+      <strong>Только чтение · без подключения к ЭБУ</strong>
+      <span><b class="badge-inline b-seen">seen</b> подтверждено кодом или данными</span>
+      <span><b class="badge-inline b-inf">inferred</b> инженерный вывод</span>
+      <span><b class="badge-inline b-unk">unknown</b> не установлено</span>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="k">Процессор и ОС робота</div>
+        <div class="v">Infineon C16x</div>
+        <div class="s">ETAS ERCOSEK V4.0.0 · главный цикл 10 мс (100 Гц), код <code>0x10000</code> + калибровки <code>0x86000</code></div>
+      </div>
+      <div class="kpi">
+        <div class="k">Код 3350 / 3270 / 3360</div>
+        <div class="v">100% одинаков</div>
+        <div class="s">Ни одна инструкция не менялась — всё отличие <code>3360</code> только в картах <code>0x86000</code></div>
+      </div>
+      <div class="kpi">
+        <div class="k">Трение FRCOEF</div>
+        <div class="v">3 × 270 = 810</div>
+        <div class="s">Шаг ±9 → +6/−3/−3. Окна момента <code>40±10</code>, <code>90±10</code>, <code>140±10 Н·м</code></div>
+      </div>
+      <div class="kpi">
+        <div class="k">Пороги CLTMP</div>
+        <div class="v">250 / 300 / 400 °C</div>
+        <div class="s">Заморозка TPLONG, отключение creep, P2787. Потолок 500 °C.</div>
+      </div>
+    </div>
+
+    <details class="card">
+      <summary>Что видно в файлах ECURewrite <span class="badge-inline b-seen">seen</span></summary>
+      <p>В образе LuK/Bosch для Infineon SAB C16x / C167 найдены строка <code>ERCOSEK V4.0.0 SAB_C16x (c)ETAS Jul 20 2000</code>,
+      маркер <code>ASG</code> (Automatisiertes Schaltgetriebe), ECU ID <code>0007484010</code> и версия <code>28125-RPJ-3360</code>.
+      Заголовки таблиц <code>1..10</code> были видны и до разбора контейнера, но значения скоростей требовали декодирования.</p>
+      <p>Код <code>561781_178</code> занимает <code>0x10000..0x7FFFF</code> (458 752 Б), калибровки — <code>0x86000..0x8FFFF</code> (40 960 Б).
+      У 3350, 3270 и 3360 совпадают инструкции, различаются калибровки, ECU ID, строка версии и контрольная сумма.</p>
+      <p><span class="badge-inline b-unk">unknown</span> Загрузчик <code>0x00000..0x0FFFF</code> (64 КБ) в комплект не входит.
+      Образов L050, 3060, 3160 и 3260 в исследованном каталоге нет. Точки 3160 показывают наблюдения на одном автомобиле.
+      Сравнение с 3360 не устанавливает точные изменения между этими двумя версиями.</p>
+    </details>
+
+    <!-- SECTION 1: SHIFT MAPS & 3360 COMPARISON -->
+    <section id="shifts">
+      <h2>1. Как робот выбирает передачу <span class="badge-inline b-seen">seen</span></h2>
+      <p class="sec-sub">
+        Код <code>0x159EE..0x15BDA</code> использует <strong>18 слотов карт переключений</strong> (<code>0x3021C</code>) и <strong>18 парных карт понижения при торможении</strong> (<code>0x30240</code>). Это 11 уникальных карт переключений и 8 карт торможения размером 5×4.
+        Ось X — 5 повышений (<code>1→2..5→6</code>) и 5 понижений (<code>2→1..6→5</code>). Ось Y — педаль газа <code>0..100%</code>. Значение в ячейке — <strong>скорость в км/ч</strong>.
+        Понижение проверяется первым. При активном торможении повышения полностью блокируются.
+      </p>
+
+      <div class="card">
+        <div>
+          <div>
+            <strong>Сравнение с RPJ-3360</strong>
+          </div>
+          <div class="actions" id="verQuickBar">
+            <button class="btn" data-ver="m2007_L050">2007 · L050 (завод)</button>
+            <button class="btn" data-ver="m2007_3060">2007 · 3060</button>
+            <button class="btn" data-ver="m2007_3160">2007 · 3160 (запись)</button>
+            <button class="btn" data-ver="m2007_3260">2007 · 3260</button>
+            <button class="btn" data-ver="v3360_only">2007 · 3360 (финал)</button>
+            <button class="btn" data-ver="v3350">vs 3350 (2006)</button>
+            <button class="btn" data-ver="v3270">vs 3270 (2008)</button>
+            <button class="btn" data-ver="v4050_d">vs 4050 D (2009)</button>
+            <button class="btn" data-ver="v4050_s">vs 4050 Sport (2009)</button>
+          </div>
+        </div>
+
+        <div class="controls">
+          <label class="ctl">
+            Карта переключений
+            <select id="mapSelect"></select>
+          </label>
+          <label class="ctl">
+            Версия для сравнения
+            <select id="cmpSelect">
+              <optgroup label="Линейка 2007 MY">
+                <option value="v3360_only">RPJ-3360 (2007 MY · финал, Сен 2013 — полный .rwd)</option>
+                <option value="m2007_3260">RPJ-3260 (2007 MY · Фев 2012 — нет .rwd, паспорт)</option>
+                <option value="m2007_3160">RPJ-3160 (2007 MY · Ноя 2008, запись — нет .rwd, паспорт)</option>
+                <option value="m2007_3060">RPJ-3060 (2007 MY · AMT Update — нет .rwd, паспорт)</option>
+                <option value="m2007_L050">RPJ-L050 (2007 MY · заводская — нет .rwd, паспорт)</option>
+              </optgroup>
+              <optgroup label="Соседние годы с полным .rwd (живой пунктир на графике)">
+                <option value="v3350" selected>RPJ-3350 (2006 MY · финал — живое сравнение)</option>
+                <option value="v3270">RPJ-3270 (2008 MY · финал — живое сравнение)</option>
+                <option value="v4050_d">RPJ-4050 Normal D (2009 рестайл — живое сравнение)</option>
+                <option value="v4050_s">RPJ-4050 Sport S (2009 рестайл · Спорт — живое сравнение)</option>
+              </optgroup>
+            </select>
+          </label>
+          <div class="actions">
+            <button class="btn" id="btnShowUp">Повышения (1→6)</button>
+            <button class="btn" id="btnShowDn">Понижения (6→1)</button>
+          </div>
+        </div>
+
+        <h3>Паспорт прошивки</h3>
+        <div id="verProfile" class="callout"></div>
+        <div id="mapMeta" class="callout"></div>
+        <p class="note" id="mapLimit" hidden></p>
+
+        <div class="grid-2">
+          <div>
+            <div class="svg-box">
+              <svg id="shiftChart" role="img" aria-label="Скорость переключения по положению педали" viewBox="0 0 680 420"></svg>
+            </div>
+            <p>
+              Сплошные линии — <strong>RPJ-3360</strong>. Пунктир доступен для 3350, 3270 и 4050. Малиновая точка показывает выбранный режим.
+            </p>
+          </div>
+
+          <div class="sim-panel">
+            <h3>Решение робота</h3>
+            <div class="slider-row">
+              <div class="slider-head"><label for="simSpd">Скорость автомобиля</label><strong id="simSpdLbl">65 км/ч</strong></div>
+              <input type="range" id="simSpd" min="0" max="220" value="65">
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="simPed">Педаль газа (APSAMT)</label><strong id="simPedLbl">15 %</strong></div>
+              <input type="range" id="simPed" min="0" max="100" value="15">
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="simGear">Текущая передача</label><strong id="simGearLbl">5-я передача</strong></div>
+              <input type="range" id="simGear" min="1" max="6" value="5">
+            </div>
+            <div class="actions">
+              <label>
+                <input type="checkbox" id="simBrk"> Активно торможение (карта <code>0x30240</code>, запрет повышений)
+              </label>
+            </div>
+            <div class="slider-row" id="brkRow" hidden>
+              <div class="slider-head"><label for="simBrkY">Интенсивность замедления / тормоза (Y)</label><strong id="simBrkYLbl">15</strong></div>
+              <input type="range" id="simBrkY" min="3" max="60" value="15">
+            </div>
+
+            <div class="decision-box" aria-live="polite">
+              <div class="dec-card">
+                <div>RPJ-3360 (2007)</div>
+                <div class="dec-gear" id="dec3360">—</div>
+                <div id="dec3360Info"></div>
+              </div>
+              <div class="dec-card">
+                <div id="decCmpTitle">RPJ-3350 (2006)</div>
+                <div class="dec-gear" id="decCmp">—</div>
+                <div id="decCmpInfo"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <h4>Пороги RPJ-3360, км/ч</h4>
+        <p class="note">Δ = 3360 − выбранная версия. Зелёный означает более высокий порог у 3360, жёлтый — более низкий. Для 4050 значения интерполированы по положению педали.</p>
+        <div class="table-wrap">
+          <table class="data" id="shiftTable"></table>
+        </div>
+      </div>
+
+      <div class="callout good">
+        <span class="badge-inline b-inf">inferred</span> <strong>Сводка по всем 5 прошивкам 2007 года (<code>L050 → 3060 → 3160 → 3260 → 3360</code>) и стилю езды:</strong><br>
+        <ul>
+          <li><strong><code>L050</code> (2007, завод)</strong> — базовая конвейерная прошивка. По отзывам владельцев склонна рано уходить на повышенные, сильнее «клевать» при переключениях и чаще ловить ошибки нейтрали/обучения. <em>(.rwd отсутствует — подтверждена запись в <code>ECU.mdb</code>)</em>.</li>
+          <li><strong><code>3060</code> (2007–2008, <em>AMT Update</em>)</strong> — первое заводское обновление логики робота поверх <code>L050</code> для исправления ранних детских болячек калибровки. <em>(.rwd отсутствует)</em>.</li>
+          <li><strong><code>3160</code> (ноя 2008, <em>I-shift P0919</em> — на исследованной FK2)</strong> — целевой фикс ошибки/таймаута нейтрали актуатора переключения <code>P0919</code>. По стилю езды — консервативная ранняя городская настройка до реформы 2012–2013 годов. <em>(.rwd отсутствует)</em>.</li>
+          <li><strong><code>3260</code> (фев 2012, <em>06-08MY 1.8 EU CIVIC i-SHIFT AS Software</em>)</strong> — крупная ревизия послепродажного ПО для всех дорестайлов 06–08 MY: по отзывам с форума убрала главные «клевки» и заставила коробку логичнее следовать за педалью газа. <em>(.rwd отсутствует)</em>.</li>
+          <li><strong><code>3360</code> (сен 2013, финал 2007 MY — полностью разобрана по байтам ★)</strong> — <strong>самая сбалансированная и «бодрая» заводская прошивка для дорестайла</strong>. По доказанным таблицам: на малом газе держит передачи до <code>23/40/55/69/85 км/ч</code> (не «душит» R18A2 шестой передачей на 65 км/ч), сглажена ось педали газа, активнее торможение двигателем (<code>3→2</code> с 37 км/ч, <code>6→5</code> с 82 км/ч), и <strong>вдвое мягче смыкание 2-й передачи</strong> (<code>0x86E1C</code>: <code>80→35..40</code>). Подходит для активного города и трассы без дёрганий.</li>
+        </ul>
+        <div>
+          Для сравнения выше в графике также доступны реальные расшифрованные бинарники соседних лет: <strong><code>3350</code></strong> (2006 MY — самая «экономичная/ранняя», 5→6 уже с 64 км/ч, жёсткая 2-я), <strong><code>3270</code></strong> (2008 MY — мягкая и спокойная, 5→6 с 75 км/ч, мягкая 2-я как в 3360), <strong><code>4050 D</code></strong> (2009 рестайл, сброс 2→1 уже на 13 км/ч вместо 6 км/ч) и <strong><code>4050 Sport</code></strong> (2009 рестайл — спортивная карта: 2→3 с 54 км/ч, +6 км/ч на WOT).
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: CLUTCH THERMAL MODEL -->
+    <section id="thermal">
+      <h2>2. Как робот считает температуру сцепления (CLTMP) <span class="badge-inline b-seen">seen</span></h2>
+      <p class="sec-sub">
+        В корзине сцепления <strong>нет физического датчика температуры</strong> — робот вычисляет <code>CLTMP</code> каждые 10 мс в функции <code>0x24518..0x2471E</code>
+        как 32-битное число с фиксированной точкой (<code>0xC740</code> — целые °C, <code>0xC73E</code> — дробная часть <code>1/65536 °C</code>).
+        Охлаждение привязано не к воздуху, а к <strong>температуре ОЖ, зажатой между 30 и 70 °C</strong>!
+      </p>
+
+      <div class="card">
+        <div class="grid-2">
+          <div class="sim-panel">
+            <h3>Нагрев и охлаждение</h3>
+            <div class="slider-row">
+              <div class="slider-head"><label for="tInit">Начальная температура CLTMP</label><strong id="tInitLbl">75 °C</strong></div>
+              <input type="range" id="tInit" min="10" max="320" value="75">
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="tCool">Температура ОЖ (TWAMT → сток 30..70 °C)</label><strong id="tCoolLbl">85 °C (сток 70 °C)</strong></div>
+              <input type="range" id="tCool" min="-10" max="105" value="85">
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="tTrq">Момент сцепления при пробуксовке</label><strong id="tTrqLbl">90 Н·м</strong></div>
+              <input type="range" id="tTrq" min="0" max="170" value="90">
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="tSlip">Скольжение сцепления (разница оборотов)</label><strong id="tSlipLbl">900 об/мин</strong></div>
+              <input type="range" id="tSlip" min="0" max="2500" step="50" value="900">
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="tDur">Длительность манёвра / пробуксовки</label><strong id="tDurLbl">12 с</strong></div>
+              <input type="range" id="tDur" min="2" max="45" value="12">
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="tRot">Обороты / обдув после манёвра (<code>0xCA48</code>)</label><strong id="tRotLbl">0 (стоим в пробке)</strong></div>
+              <input type="range" id="tRot" min="0" max="2500" step="100" value="0">
+            </div>
+            <div class="actions">
+              <button class="btn" data-preset="jam">Пробка в горку</button>
+              <button class="btn" data-preset="ice">Букс на льду</button>
+              <button class="btn" data-preset="highway">Остывание на трассе</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="svg-box">
+              <svg id="thermalChart" role="img" aria-label="Температура сцепления по времени" viewBox="0 0 640 320"></svg>
+            </div>
+            <div class="stage-bar" id="thermalStages">
+              <div class="stage" id="st250"><strong>250 °C (<code>0x25BE4</code>)</strong>Заморозка адаптации <code>TPLONG</code></div>
+              <div class="stage" id="st300"><strong>300 °C (<code>0x24710</code>)</strong><code>RAM_FD74.9</code>: откл. ползучего, стоп трения, <code>P19E6</code></div>
+              <div class="stage" id="st400"><strong>400 °C (<code>0x2E0AA</code>)</strong>Критический перегрев <code>P2787</code></div>
+              <div class="stage" id="st500"><strong>500 °C (<code>0x24704</code>)</strong>Верхний потолок счётчика</div>
+            </div>
+            <div>
+              Формулы из кода: нагрев <code>ΔT = (torque × slip) / 262</code>, охлаждение <code>ΔT = (CLTMP − clamp(TW,30,70)) × (rot + 231) / 858</code> (момент в 0,1 Н·м) в единицах <code>1/65536 °C</code> за тик 10 мс.
+              При каждом сдвиге <code>CLTMP</code> на <code>≥ 5 °C</code> (<code>0x1BF92</code>) значение сохраняется в NVRAM, чтобы робот «помнил» горячее сцепление после перезапуска зажигания.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: FRICTION 810 & TOUCH POINTS -->
+    <section id="friction">
+      <h2>3. Адаптация трения (правило «810») и точки контакта (TP1/TP2/TP3) <span class="badge-inline b-seen">seen</span></h2>
+      <p class="sec-sub">
+        Почему в записях с FK2 сумма <code>FRCOEF1A + FRCOEF2A + FRCOEF3A</code> всегда равнялась <strong>810</strong>, а менялась тройка ровно шагом <strong>+6 / −3 / −3</strong> и только при разгоне выше 130 Н·м?
+        Мы нашли точный код в <code>0x2508A..0x253C8</code>.
+      </p>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Лаборатория правила «810» (<code>0x2528E..0x253B8</code>)</h3>
+          <p>
+            <code>FRCOEFGA</code> — общий множитель трения диска. А тройка <code>FRCOEF1A/2A/3A</code> — это <strong>форма кривой трения по трём окнам момента</strong> из калибровки <code>0x888C2</code>:
+            <strong>40±10 Н·м</strong>, <strong>90±10 Н·м</strong> и <strong>140±10 Н·м (130–150 Н·м)</strong>.
+            Пока момент сцепления за один разгон не пройдёт все 3 окна подряд (до ≥130 Н·м), тройка не трогается!
+            А когда проходит — алгоритм прибавляет/вычитает <strong>9</strong> к самому «кривому» бину, зажимает средний между крайними, выравнивает среднее обратно к <strong>270</strong> (вычитая по 3 из каждого → <strong>+6 / −3 / −3</strong>!) и ограничивает разброс <code>max − min ≤ 90</code>.
+          </p>
+
+          <div class="bin-cards">
+            <div class="bin-card">
+              <div>FRCOEF1A · 40 ± 10 Н·м</div>
+              <div class="bin-val" id="bin0">308</div>
+              <div class="bin-btns">
+                <button class="btn" data-bin="0" data-step="-9" aria-label="FRCOEF1A -9">−9</button>
+                <button class="btn primary" data-bin="0" data-step="+9" aria-label="FRCOEF1A +9">+9</button>
+              </div>
+            </div>
+            <div class="bin-card">
+              <div>FRCOEF2A · 90 ± 10 Н·м</div>
+              <div class="bin-val" id="bin1">251</div>
+              <div class="bin-btns">
+                <button class="btn" data-bin="1" data-step="-9" aria-label="FRCOEF2A -9">−9</button>
+                <button class="btn primary" data-bin="1" data-step="+9" aria-label="FRCOEF2A +9">+9</button>
+              </div>
+            </div>
+            <div class="bin-card">
+              <div>FRCOEF3A · 140 ± 10 Н·м</div>
+              <div class="bin-val" id="bin2">251</div>
+              <div class="bin-btns">
+                <button class="btn" data-bin="2" data-step="-9" aria-label="FRCOEF3A -9">−9</button>
+                <button class="btn primary" data-bin="2" data-step="+9" aria-label="FRCOEF3A +9">+9</button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div>Сумма: <strong id="fricSum">810</strong> · Разброс (max−min): <strong id="fricSpread">57</strong> / 90</div>
+            <div class="actions">
+              <button class="btn" data-reset="308,251,251">Запись (308/251/251)</button>
+              <button class="btn" data-reset="270,270,270">Завод EEPROM (270/270/270)</button>
+            </div>
+          </div>
+          <p class="callout warn" id="fricWarning" hidden>Сумма отличается от 810. В модели после центрирования действует ограничитель разброса, а повторного центрирования нет. Такой результат не подтверждён на автомобиле.</p>
+          <div id="fricLog" aria-live="polite" class="callout">
+            Два нажатия «+9» у FRCOEF1A воспроизводят последовательность из записи 308/251/251 → 314/248/248 → 320/245/245!
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Точки контакта (<code>TPLONG / TPMEDIUM / TPSHORT</code>)</h3>
+          <p>
+            По коду <code>0x25A60..0x25CE4</code> робот ведёт три горизонта одной физической величины (положения штока, где диск начинает передавать момент):
+          </p>
+          <ul>
+            <li><strong><code>TPSHORT</code> (<code>0xC4D2</code>, TP3)</strong> — быстрая коррекция: получает полный шаг <code>delta</code> (ограниченный снизу <code>6.50 мм</code>). Реагирует на текущие условия и нагрев.</li>
+            <li><strong><code>TPMEDIUM</code> (<code>0xC4D0</code>, TP2)</strong> — промежуточный буфер между быстрой и долгой адаптацией.</li>
+            <li><strong><code>TPLONG</code> (<code>0xC4D4</code>, TP1)</strong> — «медленная память» износа. Обновляется <strong>только пока сцепление холоднее 250 °C</strong> (<code>0x25BE4</code>), получая лишь долю шага <code>TPSHORT</code>:
+              <code>delta / 1</code> при сервисном обучении, <code>delta / 3</code> при <code>0xCA6A &lt; 3000</code>, <code>delta / 8</code> при <code>3000..5999</code>.</li>
+          </ul>
+          <div class="callout amber">
+            <strong>Два разных коридора допусков для P19FE:</strong><br>
+            • Внутри прошивки TCM (<code>0x25C22..0x25CE0</code>): в обычной езде <code>TPLONG ∈ [7.50, 15.00] мм</code>, <code>TPMEDIUM/TPSHORT ∈ [6.50, 15.00] мм</code>; во время сервисного обучения все три <code>[7.50, 15.01] мм</code>.<br>
+            • Программа HDS на ПК дополнительно проверяет более строгий сервисный коридор <strong><code>7.00 – 14.00 мм</code></strong> (и <code>200–700</code> для всех четырёх коэффициентов трения).
+          </div>
+          <div class="callout">
+            <strong>Скрытые поля <code>ADJTP1SP / 2SP / 3SP</code> в <code>24D0</code></strong> — это не «зазор» и не адаптация: по коду <code>0x35326..0x3551E</code> они меняются только активной командой UDS <code>0x2F</code> со сканера, поэтому в поездках всегда равны <code>0</code>.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: RAMP TABLES & ALL 15 UDS DIDs -->
+    <section id="ramps">
+      <h2>4. Таблицы смыкания сцепления в 3360 и справочник всех 15 UDS DID <span class="badge-inline b-seen">seen</span></h2>
+      <p class="sec-sub">
+        Помимо карт скоростей переключения, в <code>RPJ-3360</code> изменены 6 малых таблиц <code>педаль% × передача(1..6)</code> (включая отдельную таблицу 2-й передачи <code>0x869BA</code>) — именно они отвечают за плавность/темп смыкания сцепления. А таблица <code>0x8928A</code> раскрыла все 15 диагностических групп ЭБУ.
+      </p>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Изменённые таблицы <code>педаль × передача</code> (3360 vs 3350/3270)</h3>
+          <div class="controls">
+            <label class="ctl">
+              Таблица в калибровках <code>0x86000</code>
+              <select id="rampSelect"></select>
+            </label>
+          </div>
+          <div class="table-wrap">
+            <table class="data" id="rampTable"></table>
+          </div>
+          <p>
+            В <code>0x1CEBC..0x1CF2E</code> найдена отдельная ветка из 6 пар таблиц по передачам <code>1..6</code> — и в <code>RPJ-3360</code> из всех 6 передач Honda подкрутила <strong>только 2-ю передачу</strong> (<code>0x869BA</code>, байты <code>0x869DB..0x869E3</code>).
+          </p>
+        </div>
+
+        <div class="card">
+          <h3 id="dids">15 DID службы UDS <code>0x22</code> (<code>0x8928A</code>) → точные адреса RAM/ROM</h3>
+          <div class="controls">
+            <label for="didSearch">Поиск по DID, адресу или сигналу</label>
+            <input type="search" id="didSearch" placeholder="24D5, CLTMP, 0xC740…">
+          </div>
+          <p class="note">У 24F1 все смещения указывают на 0x8E93. Привязка к сигналам <span class="badge-inline b-unk">unknown</span>.</p>
+          <output id="didCount" for="didSearch"></output>
+          <div class="table-wrap" data-scroll="">
+            <table class="data" id="didTable"></table>
+          </div>
+          <p>
+            <strong>Закрытый вопрос <code>24D5</code>:</strong> байты 18–22 (<code>0xCD70..0xCD74</code>) — доказанные счётчики длительности последнего повышения <code>1→2</code>..<code>5→6</code> в тиках 10 мс (макс. 2.55 с). <code>24F0</code> возвращает <code>28125-RPJ-3360</code> и 14 Б EEPROM <code>0xE230..0xE23D</code>, а <code>24F8</code> — 5 Б <code>0xE22A..0xE22E</code> и <code>561781_178</code>.
+            У <code>24D3</code> байты 12–19 повторяют адреса байтов 4–11 (<code>0xC778/7A/7C/76</code>).
+            <code>TCUSTATE</code> (0xCD6C из 0xD334) принимает значения 0x01→1, 0x04→2, 0x08→99, 0x80→3, иначе 0.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: DEEP INTERNALS (PHYSICS, F-CAN, EEPROM, PROTECTIONS) -->
+    <section id="internals">
+      <h2>5. Глубже в железо: физика момента, шина F-CAN, EEPROM и защиты <span class="badge-inline b-seen">seen</span></h2>
+      <p class="sec-sub">
+        Из дизассемблера извлечены уравнение момента сцепления, все 30 каналов шины F-CAN (<code>0x30CEE</code>), полная таблица энергонезависимой памяти EEPROM (84 записи на <code>0x896AE</code>) и аппаратные защиты по напряжению, температуре платы и ошибке привода.
+      </p>
+
+      <div class="links"><a class="pill" href="#can">Фильтр F-CAN</a><a class="pill" href="#dtcs">Поиск по DTC</a><a class="pill" href="#dids">Поиск по DID</a></div>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Калькулятор момента сцепления и <code>FRCOEFGA</code></h3>
+          <p>
+            В коде <code>0x242B2..0x243F4</code> и <code>0x24E6E..0x25050</code>: эффективный коэффициент трения
+            <code>μ_eff = clamp(shape × FRCOEFGA / 270, 171, 865)</code>. Внутренние границы TCM (<code>171..865</code>) шире сервисного окна HDS (<code>200..700</code>).
+            Момент <code>M = 3.0 + (LUT − 3.0) × μ_eff / 270</code>. После холодного пуска (cold-soak) значения FRCOEFGA выше 270 корректируются вниз. Выше <strong>240 °C</strong> (<code>0x8843A</code>) включается режим <em>hot-fade</em>: откат <code>FRCOEFGA</code> вниз ускоряется в <strong>2 раза</strong>, а лимит сброса за цикл расширяется с <code>−50</code> до <code>−100</code>.
+          </p>
+          <div class="slider-row">
+            <div class="slider-head"><label for="cqLut">Базовый момент пружины (<code>LUT</code>), Н·м</label><strong id="cqLutVal">90 Н·м</strong></div>
+            <input type="range" id="cqLut" min="10" max="200" value="90">
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><label for="cqShape">Профиль формы <code>shape(M)</code> (из 3 бинов)</label><strong id="cqShapeVal">270</strong></div>
+            <input type="range" id="cqShape" min="180" max="360" value="270">
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><label for="cqGa">Общий коэффициент <code>FRCOEFGA</code></label><strong id="cqGaVal">300</strong></div>
+            <input type="range" id="cqGa" min="150" max="750" value="300">
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><label for="cqTmp">Температура сцепления <code>CLTMP</code></label><strong id="cqTmpVal">120 °C</strong></div>
+            <input type="range" id="cqTmp" min="20" max="360" value="120">
+          </div>
+          <div class="callout" id="cqOut" aria-live="polite"></div>
+        </div>
+
+        <div class="card">
+          <h3>Аппаратные защиты и детекторы стиля вождения (<code>0x1462A..0x14CBE</code>)</h3>
+          <div class="callout warn">
+            <strong><code>VBAMT &lt; 10.00 В</code> (<code>0x2DE78</code>) и <code>PCBTMP</code> вне <code>[−40, +80] °C</code> (<code>0x88936</code>):</strong><br>
+            Ниже 10.0 В ставится флаг <code>RAM_FD30.15</code>, а <code>VBAMT</code> в реальном времени масштабирует ШИМ H-мостов актуаторов (<code>0x1FF82..0x23802</code>). Выход платы за −40..+80 °C замораживает <code>TPLONG</code>. Ошибка слежения <strong><code>P0810</code></strong> (<code>0x2DB66</code>) ловит рассогласование <code>|CLTPOSRQ − CLTPOSACT| &gt; 0.50 мм</code>.
+          </div>
+          <div class="callout good">
+            <strong>Какие детекторы реально включены в <code>RPJ-3360</code> (<code>0x87877..0x8787F</code>):</strong>
+            <ul>
+              <li><strong>Уклон (<code>0x87878=1</code>, <code>0x147A8</code>):</strong> 3 подъёма (<code>+16/+29/+35</code>, выход <code>+6/+19/+23</code> → карты <code>T3..T5</code>) и 2 спуска (<code>−5/−13</code>).</li>
+              <li><strong>Поворот (<code>0x87879=1</code>, <code>0x1492E</code>):</strong> боковое ускорение <code>v·|Δv_колёс|/760</code> по ABS <code>0x0D0</code> + IIR-фильтр <code>9/10</code> (до <code>111 км/ч</code>) — держит передачу в дуге!</li>
+              <li><strong>Fast-Off (<code>0x8787B=1</code>, <code>0x14800</code>):</strong> резкий сброс газа от <code>25 км/ч</code> — не даёт подсунуть повышенную перед манёвром.</li>
+              <li><strong>Торможение (<code>0x8A4F2=1</code>):</strong> замедление <code>×478/1000</code>, карты <code>5×4</code>, жёсткий запрет повышений (<code>0xE3BD=1</code>).</li>
+              <li><strong>Отключены (<code>0x8787D..7F = 0</code>):</strong> 3 резервных детектора платформы LuK ASG (Sport/Snow/Trailer).</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="controls">
+            <h3 id="can">Шина F-CAN: все 30 объектов (<code>0x30CEE</code>)</h3>
+            <div id="canFilterBar">
+              <button class="btn" data-can="all">Все (30)</button>
+              <button class="btn" data-can="rx">RX (вход)</button>
+              <button class="btn" data-can="tx">TX (выход)</button>
+              <button class="btn" data-can="uds">UDS 29-bit</button>
+              <button class="btn" data-can="debug">LuK Debug</button>
+            </div>
+          </div>
+          <p>
+            Кадр селектора <code>0x1A0</code> содержит двухбитный циклический счётчик. В кадре <strong><code>0x19E</code> (TCM → PGM-FI)</strong> робот передаёт двигателю 2 канала запроса момента с двойной защитой (инвертированная сумма + хондовская 4-битная ниббл-сумма <code>0x20</code>). В кадре <strong><code>0x1A2</code> (TCM → Приборка)</strong> — передачу, режим A/M, зуммер и предупреждения (ниббл-сумма <code>0x15</code>).
+          </p>
+          <div class="table-wrap" data-scroll="">
+            <table id="canTable"></table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Постоянная память EEPROM (<code>0x896AE..0x899F5</code>, 84 записи)</h3>
+          <p>
+            Вся адаптация живёт в отдельном EEPROM, который <strong>не стирается при перепрошивке <code>.rwd</code></strong> (прошиваются только Flash-секции <code>0x10000</code> и <code>0x86000</code>). Заводские уставки при чистом EEPROM:
+          </p>
+          <div class="table-wrap" data-scroll="">
+            <table>
+              <thead><tr><th>Группа / параметр</th><th>RAM</th><th>Завод</th><th>Допуск / смысл</th></tr></thead>
+              <tbody>
+                <tr><td><strong>Упоры сцепления</strong></td><td><code>0xC654..56</code></td><td><code>200 / 1130</code></td><td>Нижний и верхний упоры актуатора</td></tr>
+                <tr><td><strong>7 упоров вилок (1..6, R)</strong></td><td><code>0xC604..34</code></td><td><code>+9.40 / −8.20 мм</code></td><td>Крайние положения включения передач</td></tr>
+                <tr><td><strong>7 точек синхронизаторов</strong></td><td><code>0xC602..32</code></td><td><code>+4.20 / −2.90 мм</code></td><td>Координаты касания колец синхронизаторов</td></tr>
+                <tr><td><strong>4 дорожки селектора (H-схема)</strong></td><td><code>0xC606..36</code></td><td><code>−4.3 / +0.6 / +6.1 / +10.7 мм</code></td><td>1–2, 3–4, 5–6 и задняя (R)</td></tr>
+                <tr><td><strong><code>TPLONG</code> (точка схватывания)</strong></td><td><code>0xC4D4</code></td><td><strong><code>11.00 мм</code></strong></td><td>Жёсткие пределы <code>7.50 .. 15.00 мм</code></td></tr>
+                <tr><td><strong><code>CLTMP</code> (температура сцепления)</strong></td><td><code>0xC740</code></td><td><strong><code>300 °C</code></strong></td><td>Безопасный fail-safe на чистом EEPROM!</td></tr>
+                <tr><td><strong><code>FRCOEFGA</code> (общий коэф.)</strong></td><td><code>0xC776</code></td><td><strong><code>300</code></strong></td><td>Текущий глобальный коэффициент трения</td></tr>
+                <tr><td><strong><code>FRCOEF1A / 2A / 3A</code></strong></td><td><code>0xC778..7C</code></td><td><strong><code>270 / 270 / 270</code></strong></td><td>Сумма ровно <code>810</code> (инвариант)</td></tr>
+                <tr><td><strong>Флаги обучения <code>AMTCLTP</code></strong></td><td><code>0xCD80</code></td><td><code>7</code> (<code>0b111</code>)</td><td>Статус пройденных этапов адаптации</td></tr>
+                <tr><td><strong>ASCII-штамп <code>24F8 / 24F0</code></strong></td><td><code>0xE22A..3D</code></td><td><code>"0000..."</code></td><td>20 байт сервисного идентификатора</td></tr>
+                <tr><td><strong>4-зонный трим гидропривода</strong></td><td><code>0xC924..2A</code></td><td><code>0 / 16 / 8 / 8</code></td><td>Автоподстройка трения хода <code>0..20 мм</code> каждые ±25 циклов!</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>4 скрытых механизма i-SHIFT, о которых почти никто не знает <span class="badge-inline b-seen">seen</span></h3>
+          <div class="callout good">
+            <strong>1. Официальная фоновая адаптация TP без сканера HDS (<code>P19FE</code> / <code>0x25C00</code>):</strong><br>
+            В справке HDS для фоновой коррекции указаны прогретый двигатель, выключенный кондиционер, режим <code>D</code> и остановка <strong>более 5 минут с затянутым ручником и нажатой педалью тормоза</strong>. Это описание условий алгоритма.
+          </div>
+          <div class="callout">
+            <strong>2. Активная перегазовка (Rev-Match) по CAN <code>0x19E</code> с «предохранителем» (<code>0x3A520</code>):</strong><br>
+            При понижении передачи робот сам просит ЭБУ двигателя подгазовать (<code>RAM_FD50.3=1</code>, bit 5 кадра <code>0x19E</code>), но суммирует энергию в защитный счётчик <code>0xE23E ≤ 10 000</code> — при превышении лимита перегазовка мгновенно обрубается, чтобы сбой TCM не мог вызвать самопроизвольный разгон.
+          </div>
+          <div class="callout">
+            <strong>3. 4-зонная самоадаптация гидропривода в EEPROM (<code>0x2DAC0..0x2DC9E</code>):</strong><br>
+            Ход сцепления <code>0..20.00 мм</code> разбит на 4 зоны; каждые ±25 событий блок корректирует 4 постоянных трима <code>0xC924..0xC92A</code> (<code>[−40..0]</code> и <code>[0..64]</code>), компенсируя подклинивание выжимного и вязкость жидкости.
+          </div>
+          <div class="callout warn">
+            <strong>4. Гистерезис АКБ <code>10.00 → 12.00 В</code> и тепловые лимиты актуаторов:</strong><br>
+            Флаг низкого напряжения (<code>0x2DE74</code>) защёлкивается ниже <code>10.00 В</code> и снимается только выше <code>12.00 В</code> (40 тиков). Перегрев мотора сцепления <strong><code>&gt;195 °C</code></strong> или платы <strong><code>&gt;118 °C</code></strong> (<code>P2785</code>) отключает 6-ю; превышение порогов <strong><code>3000 / 2000 Вт</code></strong> для Shift / Select (<code>P2786</code>) фиксирует текущую передачу; «зуб на зуб» <strong><code>&gt;3 раз</code></strong> даёт <code>P0780</code>.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="controls">
+            <h3 id="dtcs">Все 77 ошибок DTC и аварийные режимы (<code>0x89E50..0x8A0B7</code>)</h3>
+          </div>
+          <p>
+            Полный каталог всех 77 слотов DTC внутри прошивки <code>RPJ-3360</code> (идентичен <code>3350</code> и <code>3270</code>) с официальными действиями <em>Fail-Safe</em> из HDS. Ищи по коду (<code>P0810</code>, <code>P0919</code>, <code>P2785</code>, <code>U0100</code>) или симптому (<code>Neutral</code>, <code>creep</code>, <code>starter</code>):
+          </p>
+          <input type="search" aria-label="Поиск по DTC" id="dtcSearch" placeholder="Поиск по 77 DTC: P0810, P0919, P19FC, P2785, Neutral, starter, ABS...">
+          <output id="dtcCount" for="dtcSearch"></output>
+          <div class="table-wrap" data-scroll="">
+            <table id="dtcTable"></table>
+          </div>
+          <p>В числе защит — P0780 после более трёх попыток синхронизации, P0909 при контроле нейтрали (15,5–21,0 мм), P19FB и P19FC для блокировки стартера. При P0504 отключается M после трёх циклов без тормоза. U1403/U1404 запрещают тормозные понижения, U0103/U0404 удерживают передачу выше 5 км/ч и переводят в N ниже 5 км/ч.</p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Пошаговый автомат переключения передачи (откуда «задумчивость») <span class="badge-inline b-seen">seen</span></h3>
+          <p>
+            В коде <code>0xF4AA</code> (8 макро-состояний) и <code>0x204A0..0x2081C</code> (22 микро-фазы) робот последовательно проходит 6 физических шагов. Счётчик длительности <code>24D5</code> (байты 18–22, <code>0x362B4</code>) тикает каждые <code>10 мс</code> от выхода до возврата в <code>state 6</code>:
+          </p>
+          <div class="stack-flow">
+            <div class="stack-layer"><div><div class="l-title">1. Запрос и сброс газа (фазы 21–22)</div><div>CAN <code>0x19E</code> просит PGM-FI снизить момент; актуатор сцепления начинает выжим</div></div><div class="l-files">0x205DA · 0x3A5B8</div></div>
+            <div class="stack-arrow">▼</div>
+            <div class="stack-layer"><div><div class="l-title">2. Нейтраль и выбор дорожки (фазы 31–34)</div><div>Мотор переключения выводит вилку в N, мотор выбора переводит на нужную дорожку H-схемы</div></div><div class="l-files">0x20640 · 0xC606..36</div></div>
+            <div class="stack-arrow">▼</div>
+            <div class="stack-layer"><div><div class="l-title">3. Синхронизация и дожим до упора</div><div>Пауза на выравнивание скоростей валов; при «зуб на зуб» &gt;3 попыток → <code>P0780</code></div></div><div class="l-files">0xC602..32 · P0780</div></div>
+            <div class="stack-arrow">▼</div>
+            <div class="stack-layer"><div><div class="l-title">4. Перегазовка / согласование оборотов (фазы 41–47)</div><div>При понижении — blip по <code>0x19E</code> (с предохранителем <code>0xE23E ≤ 10000</code>); при повышении — ожидание падения RPM</div></div><div class="l-files">0x206E6 · 0x3A520</div></div>
+            <div class="stack-arrow">▼</div>
+            <div class="stack-layer"><div><div class="l-title">5. Плавное смыкание (6 таблиц <code>0x86608..0x86E1C</code>)</div><div>Для <code>R</code> (gear 7) спец-профиль <code>5</code>; в <code>3270/3360</code> 2-я передача смягчена вдвое (<code>80→35..40</code>)</div></div><div class="l-files">0x206FA · 0x86E1C</div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>ЭБУ двигателя R18A2 (<code>Keihin SH7058</code>): робот vs механика 6MT <span class="badge-inline b-seen">seen</span></h3>
+          <p>
+            Мы расшифровали заводские прошивки <strong>моторного ЭБУ</strong> Civic 5D FK2 1.8 из <code>ECURewrite_2018-03-21</code> — <code>37805-RSA-G230</code> (i-SHIFT) и <code>37805-RSA-G150</code> (механика 6MT). У Keihin SH7058 другая упаковка данных (Flash <code>0x8000..0xFFFFF</code>, 992 КБ без 32 КБ загрузчика).
+          </p>
+          <div class="callout good">
+            <strong>Миф опровергнут по байтам: Honda НЕ «душила» мотор R18A2 для робота!</strong><br>
+            После выравнивания сдвига (<code>+0x5000..+0x545C</code>) базовые топливно-зажигательные карты (<code>0x62000..0x65FFF</code>) и общие лимиты (<code>0x74000..0x7BFFF</code>, включая оси <code>7000 / 7200 об/мин</code> и тики отсечки <code>2757 = 6800 об/мин</code>) <strong>совпадают на 91–98%</strong>! А вот средняя зона <strong>~56 КБ</strong> (<code>0x6B000..0x79377</code> в <code>G230</code>) — это именно отличия электродросселя DBW, модели момента, ХХ и координации с роботом по CAN <code>0x19E</code>.
+          </div>
+          <div class="callout">
+            <strong>Официальные обновления ЭБУ двигателя FK2 i-SHIFT в <code>ECU.mdb</code>:</strong><br>
+            <code>G210</code> (иммобилайзер) → <code>G220</code> (нагреватель LAF-сенсора) → <strong><code>G230</code></strong> (датчик уровня масла, подогреватель LAF, диагностика SO2). Это 100% подтверждает слова Одинокого кота (#335) о «датчиках в прошивке мотора на первых 5D».
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Полная карта «скрытого» DID <code>24D4</code> (14 живых слов для телеметрии) <span class="badge-inline b-seen">seen</span></h3>
+          <p>
+            Все 14 слов в ответе UDS <code>22 24 D4</code>, которые до этого не были расшифрованы — включая <strong>живые токи моторов переключения и выбора</strong> (входы модели перегрева <code>I²·R</code> для <code>P2786</code>!):
+          </p>
+          <div class="table-wrap" data-scroll="">
+            <table>
+              <thead><tr><th>Смещ.</th><th>RAM</th><th>Назначение (доказано по коду)</th></tr></thead>
+              <tbody>
+                <tr><td><code>4..7</code></td><td><code>0xD3E6 / 0xD3F0</code></td><td>Команды активных тестов UDS <code>0x2F</code> (<code>0x3606A / 0x36098</code>)</td></tr>
+                <tr><td><code>8..9</code></td><td><code>0xD35A</code></td><td>Тестовый лимит хода сцепления (<code>0..20.00 мм</code>, <code>0x1DB64</code>)</td></tr>
+                <tr><td><code>12..15</code></td><td><code>0xF54C / 0xF57A</code></td><td><strong>Сырые счётчики Холла / энкодеров</strong> моторов Shift и Select</td></tr>
+                <tr><td><code>16..19</code></td><td><code>0xC656 / 0xC654</code></td><td>Обученные верхний и нижний упоры сцепления (EEPROM <code>1130 / 200</code>)</td></tr>
+                <tr><td><code>20..23</code></td><td><code>0xF4CA / 0xF4D2</code></td><td><strong>Живое фактическое и целевое положение</strong> актуатора переключения</td></tr>
+                <tr><td><code>24..27</code></td><td><code>0xF4AC / 0xF4B4</code></td><td><strong>Живое фактическое и целевое положение</strong> актуатора выбора</td></tr>
+                <tr><td><strong><code>28..31</code></strong></td><td><strong><code>0xF532 / 0xF560</code></strong></td><td><strong>Живые токи моторов Shift / Select</strong> → питают нагрев <code>I²·R</code> (<code>0x2752E</code>, <code>P2786</code>)!</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Тепловая защита мотора (<code>P2785</code>) и проверка Flash (<code>0x43D32</code>) <span class="badge-inline b-seen">seen</span></h3>
+          <div class="callout warn">
+            <strong>Двухступенчатая защита мотора сцепления и платы (<code>0x450D0..0x4511E</code>):</strong><br>
+            Внутренние переменные <code>0xE72E</code> (температура мотора сцепления) и <code>0xE734</code> (температура платы) в штатные UDS DID не отдаются, но управляют двумя порогами:<br>
+            • <strong>Ступень 1 (<code>RAM_FD98.0</code>):</strong> мотор <strong><code>&gt;165 °C</code></strong> (<code>0xA5</code>) или плата <strong><code>&gt;103 °C</code></strong> (<code>0x67</code>);<br>
+            • <strong>Ступень 2 (<code>RAM_FD98.1</code>, <code>P2785</code>):</strong> мотор <strong><code>&gt;195 °C</code></strong> (<code>0xC3</code>) или плата <strong><code>&gt;118 °C</code></strong> (<code>0x76</code>) → запрет 6-й передачи!
+          </div>
+          <div class="callout">
+            <strong>Почему 14 CAN-кадров LuK <code>0x640..0x64D</code> молчат на серийной машине:</strong><br>
+            Упаковщик <code>0x3AD2E..0x3B550</code> управляется битами флага EEPROM <code>0xD172</code> (<code>#37</code>, заводское значение <code>0</code> = стендовая телеметрия выключена).
+          </div>
+          <div class="callout">
+            <strong>Как TCM проверяет целостность прошивки (<code>0x43D32</code> и <code>P0605</code>):</strong><br>
+            Само приложение проверяет связку загрузчика и прошивки (<code>[0x03FF4] == [0x3FFFA] == [0x3FFFE]</code>) и маркеры сектора <code>0x86000 / 0x8BFFE == 0x00FF</code> (иначе пишет <code>"PRO"</code> в <code>0xF620</code>). А сами комплементарные контрольные суммы <code>0x3FFF0</code> и <code>0x8FFDC</code> проверяет <strong>резидентный загрузчик <code>0x00000..0x0FFFF</code></strong>, которого нет внутри <code>.rwd</code>-файлов — поэтому их точный полином остаётся <code>unknown</code> без дампа загрузчика.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 6: CIVIC-CLUB THREAD 103999 & ODINOKIJKOT FACT-CHECK -->
+    <section id="community">
+      <h2>6. Civic-Club #103999 · проверка тезисов OdinokijKot <span class="badge-inline b-seen">seen</span></h2>
+      <p class="sec-sub">
+        Мы выгрузили и разобрали всю ветку <code>civic-club.ru/f/asima/103999-poslednyaya-proshivka-robota</code> (762 поста, 113 постов <strong>OdinokijKot</strong> — автора локальной сборки <code>ECURewrite_2018-03-21</code>) и проверили каждое техническое наблюдение напрямую по байтам прошивок и базе <code>ECU.mdb</code>.
+      </p>
+
+      <div class="card">
+        <h3>Линейка Civic 5D FK2 2007 года: <code>L050 → 3060 → 3160 → 3260 → 3360</code></h3>
+        <p>
+          Из всех 5 версий 2007 модельного года в исследованной поставке ECURewrite 2018 доступен только финальный бинарник <strong><code>28125-RPJ-3360-M1.rwd</code></strong>. Поэтому по <code>L050..3260</code> ниже приведены только подтверждённые факты из <code>ECU.mdb</code> и каталога, без домыслов по их машинному коду.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Версия 2007 MY</th><th>Дата / статус</th><th>Описание в <code>ECU.mdb</code> (<code>seen</code>)</th><th>Бинарник на диске</th></tr></thead>
+            <tbody>
+              <tr><td><code>28125-RPJ-L050</code></td><td>2007 (завод)</td><td><em>Initial calibration for Mass-produ. (TCU data update)</em> — базовая конвейерная прошивка 07MY</td><td><span class="badge-inline b-unk">unknown · нет .rwd</span></td></tr>
+              <tr><td><code>28125-RPJ-3060</code></td><td>2007–2008</td><td><em>AMT Update</em> — первое сервисное обновление робота (заменяет <code>L050</code>)</td><td><span class="badge-inline b-unk">unknown · нет .rwd</span></td></tr>
+              <tr><td><strong><code>28125-RPJ-3160</code></strong></td><td>Ноя 2008<br><small>(запись FK2)</small></td><td><em>I-shift P0919</em> — исправление ошибки/таймаута нейтрали актуатора переключения <code>P0919</code> (ECU ID <code>0007454010</code>)</td><td><span class="badge-inline b-unk">unknown · нет .rwd</span></td></tr>
+              <tr><td><code>28125-RPJ-3260</code></td><td>Фев 2012</td><td><em>06-08MY 1.8 EU CIVIC i-SHIFT AS Software</em> — крупное послепродажное обновление линейки 06–08 MY</td><td><span class="badge-inline b-unk">unknown · нет .rwd</span></td></tr>
+              <tr><td><strong><code>28125-RPJ-3360</code></strong></td><td><strong>Сен 2013 (финал)</strong></td><td>Прямо заменяет все 4 предыдущие (<code>L050/3060/3160/3260</code>). Разобрана целиком: переработаны <code>T2..T7</code>, карта торможения и мягкое смыкание 2-й передачи (<code>0x86E1C</code>: <code>80→35..40</code>)</td><td><span class="badge-inline b-seen">разобрана 100%</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Сравнение всех 4 финальных веток i-SHIFT в <code>ECU.mdb</code> (06–09 MY, <code>28125-RPJ-*</code>)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Модельный год</th><th>Заводская → промежуточные (описание в <code>ECU.mdb</code>)</th><th>Финальная</th><th>Что доказано в бинарнике</th></tr></thead>
+            <tbody>
+              <tr><td><strong>2006 MY</strong></td><td><code>L030</code> → <code>L040</code> (A/C, DTC) → <code>3050</code> (Ne Flare) → <code>3150</code> (P0919) → <code>3250</code></td><td><strong><code>3350</code></strong></td><td>Сборка <code>561781_178</code>, старые жёсткие рампы <code>0x86E1C</code> (2-я: <code>80</code>)</td></tr>
+              <tr><td><strong>2007 MY</strong></td><td><code>L050</code> → <code>3060</code> (AMT Update) → <code>3160</code> (P0919) → <code>3260</code></td><td><strong><code>3360</code></strong></td><td>Тот же код <code>561781_178</code>, новые карты <code>T2..T7</code> + мягкая 2-я (<code>35..40</code>)</td></tr>
+              <tr><td><strong>2008 MY</strong></td><td><code>L070</code> → <code>3070</code> (P0919) → <code>3170</code></td><td><strong><code>3270</code></strong></td><td>Тот же код <code>561781_178</code>, новая <code>T2</code> + мягкая <code>0x86E1C</code> (как в <code>3360</code>!)</td></tr>
+              <tr><td><strong>2009 MY рестайл</strong></td><td><code>L120</code> (Initial calibration)</td><td><strong><code>4050</code></strong></td><td>Новая сборка <code>561781_093</code>, 10 карт <code>10×11</code> + <strong>Sport-карта <code>0x6E264</code></strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Сверка ключевых тезисов <code>OdinokijKot</code> с дизассемблированным кодом</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Наблюдение / утверждение на форуме</th><th>Вердикт</th><th>Прямое доказательство в коде и базе</th></tr></thead>
+            <tbody>
+              <tr>
+                <td>«На <code>3270</code> сцепление смыкается позже и плавнее, пропали клевки при переключении» (#143, #207)</td>
+                <td><span class="badge-inline b-seen">Подтверждено</span></td>
+                <td>В <code>3270</code> и <code>3360</code> таблица <code>0x86E1C</code> <strong>вдвое снижает</strong> крутизну смыкания на 2-й передаче (<code>80 → 35..40</code>) и смягчает 1-ю (<code>40 → 30..35</code>) и 3–6-ю (<code>127 → 80..100</code>) по сравнению с <code>3350</code>.</td>
+              </tr>
+              <tr>
+                <td>«Смена жидкости, прокачка и прошивка — 3 независимые операции, прошивка не требует обучения» (#99, #223, #620)</td>
+                <td><span class="badge-inline b-seen">Подтверждено</span></td>
+                <td>Файлы <code>.rwd</code> перезаписывают только Flash (<code>0x10000</code> и <code>0x86000</code>). Все 84 адаптационных параметра (<code>TPLONG</code>, <code>FRCOEF*</code>, вилки) хранятся во внешнем EEPROM (<code>0x896AE</code>) и при прошивке сохраняются.</td>
+              </tr>
+              <tr>
+                <td>«При кончившемся сцеплении машина просто не проходит обучение и встаёт» (#227)</td>
+                <td><span class="badge-inline b-seen">Подтверждено</span></td>
+                <td>Статическое обучение сбрасывает флаг и проверяет <code>TPLONG</code> в жёстком коридоре <code>[7.50, 15.01] мм</code> (<code>P19FE</code>) плюс слежение <code>0.50 мм</code> (<code>P0810</code>). Если корзина/диск вне допуска — обучение обрывается с незавершённым статусом.</td>
+              </tr>
+              <tr>
+                <td>«Встаёшь на ровную дорогу, руль прямо, отпускаешь тормоз — едет без газа = не лезь обучать» (#573)</td>
+                <td><span class="badge-inline b-seen">Подтверждено</span></td>
+                <td>Ползучий режим (creep) опирается напрямую на точность <code>TPLONG/TPSHORT</code> и автоматически отключается при <code>CLTMP &gt;= 300 °C</code> — это отличный «живой тест» без сканера.</td>
+              </tr>
+              <tr>
+                <td>«Шьётся целиком кроме загрузчика — можно прыгать с <code>L030/L050</code> сразу на последнюю» (#600, #604)</td>
+                <td><span class="badge-inline b-seen">Подтверждено</span><br><span class="badge-inline b-inf">Уточнено</span></td>
+                <td>В <code>ECU.mdb</code> все старые версии прыгают сразу на <code>3350/3360/3270</code>. <strong>Уточнение по бинарнику:</strong> область загрузчика <code>0x00000..0x0FFFF</code> вообще не включена в файлы <code>.rwd</code> (блоки начинаются строго с <code>0x10000</code>).</td>
+              </tr>
+              <tr>
+                <td>«<code>4050</code> — это для рестайла 2009 года со Sport-режимом, а не 2006 год» (#175, #683)</td>
+                <td><span class="badge-inline b-seen">Подтверждено</span></td>
+                <td>В <code>ECU.mdb</code> <code>4050</code> заменяет только <code>L120</code> (2009 MY). Внутри <code>RPJ-4050</code> найдена отдельная карта <code>Map #1 @ 0x6E264</code> — чистый <strong>Sport-режим</strong> (2→3 с 54 км/ч вместо 35 км/ч, +6 км/ч на WOT).</td>
+              </tr>
+              <tr>
+                <td>«Проц в мозгах <code>SH7058</code>, шьётся Piasini / mmcflash» (#354)</td>
+                <td><span class="badge-inline b-inf">Уточнено</span></td>
+                <td><code>SH7058</code> (Renesas SuperH) — это процессор <strong>ЭБУ двигателя (Keihin PGM-FI)</strong>. Блок робота i-SHIFT (LuK/Siemens) построен на <strong>Infineon SAB C16x / C167</strong> (архитектура C166, ОС <code>ERCOSEK V4.0.0</code>) — флешеры под SH7058 к роботу не подходят.</td>
+              </tr>
+              <tr>
+                <td>«Китайские J2534-клоны не видят ABS/Immo и валят динамику; запуск HDS строго через <code>Launcher.exe /p=1 /c=0</code>» (#625, #632, #678)</td>
+                <td><span class="badge-inline b-seen">Подтверждено</span></td>
+                <td>На FK2 блоки ABS и иммобилайзера сидят на K-Line, а TCM и PGM-FI — на F-CAN 500 кбит/с; <code>Launcher.exe</code> инициализирует реестр и интерфейс до старта <code>CodeServeD.exe</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 7: HOW HDS WORKS -->
+    <section id="hds">
+      <h2>7. Как устроена программа Honda HDS 3.104.024 и ECURewrite <span class="badge-inline b-seen">seen</span></h2>
+      <p class="sec-sub">
+        HDS — это не «одна программа на C++», а виртуальная машина байткода <strong>GenRad/Teradyne (WDS / SYSTEM_7.47)</strong>, которая исполняет 140 скомпилированных сценариев <code>.umf</code>/<code>.app</code> поверх бинарных словарей и протокольных DLL.
+      </p>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Путь от клика в HDS до шины CAN автомобиля</h3>
+          <div class="stack-flow">
+            <div class="stack-layer">
+              <div><div class="l-title">1. Оболочка и меню</div><div>Выбор рынка, модели, запуск сеанса</div></div>
+              <div class="l-files">Launcher.exe (MFC) · /p=1 /c=0</div>
+            </div>
+            <div class="stack-arrow">▼</div>
+            <div class="stack-layer">
+              <div><div class="l-title">2. Виртуальная машина WDS/UMF</div><div>Исполняет байткод сценариев диагностики и мастеров обучения</div></div>
+              <div class="l-files">CodeServeD.exe · CodeServ.dll</div>
+            </div>
+            <div class="stack-arrow">▼</div>
+            <div class="stack-layer">
+              <div><div class="l-title">3. Модуль i-SHIFT и общие библиотеки</div><div>972 символа в <code>iShift_app.umf</code>: статика, динамика, прокачка, тесты</div></div>
+              <div class="l-files">iShift_app.umf · comms.umf · hutils.umf · VEHICLE.APP</div>
+            </div>
+            <div class="stack-arrow">▼</div>
+            <div class="stack-layer">
+              <div><div class="l-title">4. Словари, формулы и системные вызовы</div><div>109 таблиц <code>Values</code>, <code>Strings</code>, <code>Messages_RUS/ENG</code>, <code>Help.dat</code></div></div>
+              <div class="l-files">RuntimeDb.dll · Converter.dll · vsyscall.dll</div>
+            </div>
+            <div class="stack-arrow">▼</div>
+            <div class="stack-layer">
+              <div><div class="l-title">5. Протокольный транспорт (VCAN / HONDA / VVAG)</div><div>Формирует UDS <code>22</code> (данные), <code>19 02 08/04</code> (DTC), <code>2F</code>/<code>31</code> (тесты)</div></div>
+              <div class="l-files">DLMEngine.dll · DLMCommsHonda.dll · DLMCommsBase.dll</div>
+            </div>
+            <div class="stack-arrow">▼</div>
+            <div class="stack-layer">
+              <div><div class="l-title">6. Драйвер адаптера и CAN 29-bit</div><div>HIM или J2534 Pass-Thru → запросы <code>18DA1EF1 ↔ 18DAF11E</code></div></div>
+              <div class="l-files">test.dll (HIM) · HS253432.dll (J2534)</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Все сервисные режимы внутри <code>iShift_app.umf</code></h3>
+          <ul>
+            <li><strong><code>STATIC_LEARN</code></strong> (<code>665_10</code>) — статическое обучение: конечные положения → синхронизация → TP1/TP2/TP3 на месте.</li>
+            <li><strong><code>DYNAMIC_LEARN</code></strong> (<code>665_20</code>) — динамическое: конечные → синхронизация → TP1/TP2 → дорожное трение (включает в TCM спецкарту <code>EXTRA2</code> по UDS <code>24D2</code>, при <code>0x361E8</code>!) → TP3.</li>
+            <li><strong><code>SYNC_POS_LRN</code></strong> (<code>666_20</code>) — отдельное обучение точек синхронизации.</li>
+            <li><strong><code>FLUID_FILL</code> / <code>AIR_BLEED</code></strong> (<code>668_10 / 668_20</code>) — заполнение и прокачка гидропривода.</li>
+            <li><strong><code>ENGAGE_GEAR</code> / <code>CLTCH_SLF_TST</code> / <code>GBOXSELFTEST</code> / <code>SHIFT_MOTOR</code></strong> — активные тесты переключения, хода сцепления и самопроверки.</li>
+            <li><strong><code>ISHIFT_CMN</code></strong> — проверки условий (прогрев до ~70 °C, оба тормоза, нейтраль, AC выкл., нагрузка вентилятора, списки допустимых DTC на каждом этапе, <code>StoreClutchParams</code> / <code>StoreGearParams</code>).</li>
+          </ul>
+          <div class="callout">
+            <strong>25 сервисных команд HDS</strong>
+            <p><code>0x2F</code> — 24C6..24CB, 24D0..24D4, 24FE, 24FF.<br>
+            <code>0x31</code> — 24C0, 24C1, 24C3..24C9, 24CB, 24CC, FEDC.</p>
+            <p>Здесь приведены только идентификаторы из статического анализа. Сайт не отправляет команды.</p>
+            <strong>Как работает <code>ECURewrite</code> (CM Update):</strong> использует те же бинарные таблицы <code>Values/Strings/Messages</code> (с MD5-контролем в <code>prog_files_id.txt</code>) и <code>ECU.mdb</code>. По считанному ECU ID (<code>0007454010</code> = <code>3160</code>) ищет прямую связку в <code>tblMerged4</code> (строка 21142 ведёт сразу на <code>3360</code>) и подаёт соответствующий <code>.rwd</code>.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 8: THEORETICAL FIRMWARE TUNING -->
+    <section id="tuning">
+      <h2>8. Теория: можно ли изменить прошивку, чтобы робот работал лучше? <span class="badge-inline b-inf">inferred · теория</span></h2>
+      <p class="sec-sub">
+        Здесь рассматриваются возможные изменения калибровок, физические ограничения механизмов и почему к любым правкам нужно относиться осторожно.
+      </p>
+
+      <div class="callout good">
+        <strong>Короткий ответ: да, теоретически улучшить поведение робота можно правкой одних только калибровок в секторе <code>0x86000</code>, не меняя ни одной строчки исполняемого кода C166.</strong><br>
+        Лучшее доказательство этого — сама Honda: переход <code>RPJ-3350 / 3270 → RPJ-3360</code> не затронул ни одной инструкции процессора в <code>0x10000</code>, но радикально изменил характер коробки (убрал раннее «душение» 5–6 передачами, сгладил отклик на педаль, усилил торможение двигателем и подправил 2-ю передачу).
+      </div>
+
+      <div class="grid-3">
+        <div class="card">
+          <h3>1. Что реально можно улучшить в теории</h3>
+          <ul>
+            <li><strong>Точки переключения в городе (<code>T2</code>, <code>0x8794C</code>):</strong> настроить удобный баланс между экономичностью и тягой R18A2 (например, не переходить на 2-ю/3-ю слишком рано в плотном потоке или чуть позже сбрасывать на 1-ю).</li>
+            <li><strong>Понижения при торможении (<code>0x87E3C..0x87F2A</code>):</strong> сделать торможение двигателем мягче или, наоборот, активнее под стиль вождения.</li>
+            <li><strong>Плавность 1–2–3 передач (<code>0x86608</code>, <code>0x86678</code>, <code>0x869BA</code>, <code>0x86D7E..0x86E1C</code>):</strong> эти 6 таблиц <code>педаль × передача</code> напрямую влияют на характер смыкания сцепления и переключений.</li>
+            <li><strong>Окна порогов подъёма (<code>T3..T5</code>) и эко-режима (<code>T8</code>):</strong> скорректировать агрессивность переключения на затяжных уклонах.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3>2. Что изменить НЕЛЬЗЯ или опасно</h3>
+          <ul>
+            <li><strong>«Сделать робот быстрым как DSG»:</strong> невозможно прошивкой. У i-SHIFT одно сцепление и обычная МКПП — скорость переключения ограничена физикой электромоторов привода, синхронизаторами и инерцией коленвала R18A2.</li>
+            <li><strong>Трогать тепловую модель <code>CLTMP</code> и пороги 300/400 °C:</strong> опасно — датчика в корзине нет, занизив расчёт температуры, можно буквально сжечь диск и маховик без предупреждения.</li>
+            <li><strong>Расширять пороги <code>P19FE/P19FF</code>:</strong> это лишь скроет реальный износ диска или подклинивание выжимного.</li>
+            <li><strong>Нарушать гистерезис в <code>T2</code>:</strong> если порог повышения и понижения сблизить сильнее ~5–8 км/ч, коробка начнёт бесконечно «дёргаться» между двумя передачами.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3>3. Как это устроено в теории (цепочка)</h3>
+          <ol>
+            <li><strong>Эталонный образ + полный бэкап:</strong> работа только с копией штатной калибровки (например <code>RPJ-3360</code>) и наличием полного резервного дампа Flash + EEPROM на запасном/тестовом блоке.</li>
+            <li><strong>Правка карт <code>0x86000</code>:</strong> редактирование строго в физических единицах (км/ч, % педали) с проверкой монотонности осей и гистерезиса.</li>
+            <li><strong>Контрольные суммы целостности <span class="badge-inline b-unk">unknown</span>:</strong> блок проверяет комплементарную 16-битную сумму секции <code>0x86000</code> (<code>0x8FFDC..0x8FFDF</code>, <code>w0 ^ w1 = 0xFFFF</code>), а при упаковке в <code>.rwd</code> — ещё и 4-байтный хвост контейнера. Без точного пересчёта загрузчик отклонит образ или блок не стартует.</li>
+            <li><strong>Запись и проверка:</strong> в инженерной практике калибровку C16x/ST10 тестируют через штатный стендовый программатор (boot-mode на столе) с обязательным последующим обучением сцепления и контролем логов H-Shift.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="callout warn">
+        <strong>Практический вывод для реальной FK2 (с <code>28125-RPJ-3160</code>):</strong><br>
+        До любых теоретических экспериментов с кастомными картами самый безопасный и осмысленный шаг — понять, что сама Honda уже выпустила заводскую калибровку <code>28125-RPJ-3360</code> с переработанными картами <code>T2..T7</code>, картой торможения и 2-й передачей (плюс исправная механика: щётки моторов, свежая жидкость, чистая адаптация). Любые самодельные правки прошивки на единственном рабочем блоке без проверенного алгоритма контрольной суммы и стендового бэкапа несут прямой риск вывести TCM из строя.
+      </div>
+    </section>
+
+  </main>
+  <footer class="wrap">
+    <span>H-Shift · Независимое исследование. Статический анализ RPJ и HDS PC 3.104.024.</span>
+    <a href="index.html?lang=ru#guide/sources">Источники и ограничения</a>
+    <a href="#overview">К обзору ↑</a>
+  </footer>
+  <script id="data" type="application/json">%%DATA%%</script>
+</body>
+</html>

@@ -41,7 +41,8 @@ function language() {
   query.placeholder=t('Search codes, parameters and guides','Поиск по кодам, параметрам и статьям');
   query.setAttribute('aria-label',query.placeholder);
   $('tabs').setAttribute('aria-label',t('Reference sections','Разделы справочника'));
-  $('hints').innerHTML=t('Try','Например')+' '+['i-SHIFT-P19E7','TCM_CLTMP','learning'].map(link).join(' ');
+  $('hints').innerHTML=t('Try','Например')+' '+['i-SHIFT-P19E7','TCM_CLTMP','learning'].map(link).join(' ')+
+    ' <a class="pill" href="research.html" hreflang="ru">'+t('Simulators (RU)','Симуляторы i-SHIFT')+' →</a>';
   for (const l of ['en','ru']) $(l).setAttribute('aria-pressed',String(l===document.documentElement.lang));
   $('notice').textContent='H-Shift '+data.tag+' · '+t('Independent project. Not affiliated with Honda.','Независимый проект. Не связан с Honda.');
   $('sources').textContent=t('Sources and limits','Источники и ограничения');
@@ -115,6 +116,10 @@ function detail(row) {
       ['https://8g.hondaclub.cz/files/service_bulletin/HUK000000000844.pdf','Honda UK · Service News (2006)']
     ].map(([url,name])=>'<a href="'+url+'">'+name+' ↗</a>').join('')+'</div>';
   }
+  const section = {simulators:'overview',firmware:'shifts',shifts:'shifts',learning:'hds',
+    heat:'thermal',friction:'friction',TCM_CLTMP:'thermal',TCM_FRCOEFGA:'internals',TCM_TPLONG:'friction'}[row.id];
+  if(section)body+='<a class="pill" href="research.html#'+section+'" hreflang="ru">'+
+    t('Interactive i-SHIFT study (RU)','Интерактивное исследование i-SHIFT')+' →</a>';
   const related=active==='guide'?row.links:data.guide.filter(x=>x.links.includes(row.id)).map(x=>x.id);
   if(related.length)body+='<h3>'+t('Related entries','Связанные материалы')+'</h3><div class="links">'+related.map(link).join('')+'</div>';
   return '<div class="detail-top"><span class="eyebrow">'+escapeText(row.code||row.group)+'</span><button id="share">'+t('Copy link','Скопировать ссылку')+'</button></div>'+
