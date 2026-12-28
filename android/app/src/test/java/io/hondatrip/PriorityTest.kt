@@ -49,7 +49,15 @@ class PriorityTest {
     @Test fun deltaNeedsMatchingFreshReadings() {
         fun result(time: Long, second: Long)=Panel(values=mapOf("TCM_CLTPOSRQ" to Meter("9.22",100),
             "TCM_CLTPOSACT" to Meter("9.04",second))).delta(time)
-        assertEquals("%.2f мм".format(.18),result(120,100))
+        val previous=english
+        try {
+            english=false
+            assertEquals("0,18 мм",result(120,100))
+            english=true
+            assertEquals("0.18 mm",result(120,100))
+        } finally {
+            english=previous
+        }
         assertEquals("—",result(120,105))
         assertEquals("—",result(4100,100))
     }
