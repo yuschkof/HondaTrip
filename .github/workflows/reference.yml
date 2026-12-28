@@ -1,0 +1,65 @@
+name: H-Shift Reference
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'profiles/**', 'docs/screenshots/h-shift.svg', '.github/workflows/reference.yml']
+  pull_request:
+    paths: ['site/**', 'profiles/**', 'docs/screenshots/h-shift.svg', '.github/workflows/reference.yml']
+  release:
+    types: [published]
+  # A release created with GITHUB_TOKEN will not itself trigger another workflow.
+  workflow_run:
+    workflows: ['H-Shift Android']
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reference-${{ github.event.pull_request.number || 'pages' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'workflow_dispatch' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
+          persist-credentials: false
+      - name: Validate and build the bilingual reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          node --check site/app.js
+          python3 site/build.py _site "$tag"
+          python3 site/check.py _site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name != 'pull_request'
+        with:
+          path: _site
+  publish:
+    if: github.event_name != 'pull_request' && github.repository == 'yuschkof/HondaTrip'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Publish to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

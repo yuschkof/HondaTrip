@@ -1,0 +1,47 @@
+# H-Shift Reference
+
+[English](https://yuschkof.github.io/HondaTrip/?lang=en) · [Русский](https://yuschkof.github.io/HondaTrip/?lang=ru) · [H-Shift for Android](../README.md)
+
+The page is static. Both languages and all search data ship in the HTML. There is no analytics, login, file upload, vehicle access or client-side API dependency. Search runs in the browser. Links such as [P19E7](https://yuschkof.github.io/HondaTrip/?lang=en#faults/i-SHIFT-P19E7) include the module to disambiguate codes.
+
+## Data and interpretation
+
+| Set | Public source | Interpretation |
+| --- | --- | --- |
+| 241 FK2 signals | [Signal definitions](../profiles/signals.json) | Data offsets start after the group identifier and include the presence mask. Labels and help are paired by key. |
+| 11 generic sensors | [Decoder](../android/app/src/main/java/io/hondatrip/Decoder.kt) | Standard OBD-II PID names and units are mirrored in the builder. |
+| 19 additional fields | [Diagnostic signals](../profiles/diagnostic-signals.json) | Shift times and oil level are provisional. |
+| Fault entries | [English](../profiles/faults-en.json) · [Русский](../profiles/faults.json) | Same system and code must match in both locales. Catalog coverage exceeds live scan support. |
+| Research | [Bilingual articles](guide.json) | Original summaries of service logic, aggregate observations, and limits of the evidence. |
+
+### Service logic
+
+This is an independent interpretation of HDS PC 3.104.024. Static analysis followed relative references, callback targets and named status screens in the PC learning wizard. Diagnostic screens were cross-checked with parameter help, 61 i-SHIFT code mappings and calibration bounds. No service operations were run on a vehicle.
+
+- Contact learning uses separate completion bits and numeric range checks. TP1, TP2 and TP3 correspond to long, medium and short-term readings. The dynamic wizard places the friction phase between TP2 and TP3.
+- The post-stage exception lists narrow from 29 to 28 to 26 codes, then to P19E7 alone, then no recognized exceptions. The matrix in [app.js](app.js) applies only to this wizard. It does not recommend disregarding any fault.
+- The timing estimates are based on repeated timer patterns and two explicitly named five-second selector conditions. Internal status meanings are inferred from control flow. Neither the TCM learning formula nor nonvolatile memory integrity was established.
+- Two catalog snapshots (2018 and 2021) agree on 16 RPJ entries and 31 version pairings. Neither provides a 3360 change log. [Honda UK’s transmission note](https://8g.hondaclub.cz/files/service_bulletin/Tips_09.pdf) refers to SJ-04-006-01-UK, HUK00000001377 and SK-04-003-00. Their full texts were unavailable. The [2006 mechanical selection note](https://8g.hondaclub.cz/files/service_bulletin/HUK000000000844.pdf) concerns a different model year.
+
+### Road observations
+
+Eight recordings from one car were analyzed locally. Only aggregate findings are included. Missing samples were excluded, observations were ordered by receipt time and transitions were never joined across files.
+
+- Among 272 friction readings, there were 265 within-file intervals. General changed in 41. The other three changed together twice at intervals of 18 and 34 seconds between observations. A single shift cannot be identified as the cause.
+- The 234 adjacent shifts use a stable starting gear in automatic D, an unchanged adjacent target and a confirmed match. Cancelled or ambiguous requests are excluded. The figure measures sampling coverage, not reliability. A separate exploratory model for shifts from second identified 37 of 41 requests but produced 83 false positives. It is unsuitable for warnings.
+- Voltage counts use seven recordings, starting five seconds into each file with engine speed at least 500 rpm. Gear proximity used a ±1.7 s window. The observed associations do not establish causation.
+
+## Build and deploy
+
+From the repository root, use Python 3.10+ and Node.js 20+ for syntax checks. No packages are required.
+
+```sh
+python site/build.py Expanded/site-preview v1.5.0
+python site/check.py Expanded/site-preview
+node --check site/app.js
+python -m http.server 8000 --bind 127.0.0.1 --directory Expanded/site-preview
+```
+
+Open [the local site](http://127.0.0.1:8000/). The version argument is a stable release tag. Use an empty output directory for a new build. The artifact check rejects unexpected files. GitHub Actions builds only from the public repository with an explicit file list. Local archives, captures and private reports are not inputs.
+
+[Reference workflow](../.github/workflows/reference.yml) validates changes in pull requests and deploys from main. Published releases and successful manual Android workflow runs also refresh the site, including releases created with GITHUB_TOKEN. The displayed release version follows the latest stable release, even when a prerelease is published. Guide articles are reviewed text and need editorial updates when findings change.

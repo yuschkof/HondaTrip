@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>H-Shift · Honda Civic FK2 i-SHIFT reference</title>
+  <meta name="description" content="Search Honda Civic FK2 and i-SHIFT sensors, fault codes and clutch learning research. Справочник датчиков, кодов ошибок и адаптации сцепления.">
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header><div class="wrap bar">
+    <a class="brand" href="#"><img src="icon.svg" width="37" height="37" alt="">H-Shift</a>
+    <div class="lang"><button id="en" lang="en">EN</button><button id="ru" lang="ru">RU</button></div>
+    <a class="github" href="https://github.com/yuschkof/HondaTrip">GitHub ↗</a>
+    <a id="download" href="https://github.com/yuschkof/HondaTrip/releases/latest"></a>
+  </div></header>
+  <main class="wrap">
+    <section class="hero">
+      <div class="intro">
+        <div class="eyebrow">Honda Civic 5D · FK2 &nbsp; / &nbsp; R18A2</div>
+        <h1></h1>
+        <form role="search" id="search">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input id="query" type="search" autocomplete="off" spellcheck="false" maxlength="120">
+          <kbd>/</kbd>
+        </form>
+        <div id="hints"></div>
+      </div>
+      <img class="drawing" src="clutch.svg" alt="" width="450" height="235">
+    </section>
+    <nav id="tabs"></nav>
+    <div id="workspace"><noscript>Enable JavaScript to search this reference. Для поиска включи JavaScript.</noscript></div>
+  </main>
+  <footer class="wrap"><span id="notice"></span><a id="sources" href="#guide/sources"></a></footer>
+  <script id="data" type="application/json">%%DATA%%</script>
+</body>
+</html>
