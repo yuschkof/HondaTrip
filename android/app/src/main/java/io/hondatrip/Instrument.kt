@@ -25,15 +25,15 @@ import androidx.compose.ui.unit.sp
 
 @Composable internal fun amber()=if (paper.luminance()<.45f) Color(0xFFFFCB59) else Color(0xFF895800)
 
-@Composable internal fun ThermalCard(p: Panel, time: Long) {
+@Composable internal fun ThermalCard(p: Panel, time: Long, civic: Boolean=false) {
     val w=p.warmup(time)
     val ready=w.state==Heat.READY
     val alert=w.state==Heat.CHECK || w.state==Heat.NO_DATA || w.state==Heat.OFF
     // Replace the entire disclosure on a mode change, including a direct replay seek.
-    key(ready,alert) { WarmupPanel(w,ready,alert) }
+    key(ready,alert) { WarmupPanel(w,ready,alert,civic) }
 }
 
-@Composable private fun WarmupPanel(w: Warmup,ready: Boolean,alert: Boolean) {
+@Composable private fun WarmupPanel(w: Warmup,ready: Boolean,alert: Boolean,civic: Boolean) {
     val color=when(w.state) {
         Heat.NO_DATA,Heat.OFF -> muted
         Heat.CHECK -> accent
@@ -46,29 +46,33 @@ import androidx.compose.ui.unit.sp
     var expanded by rememberSaveable { mutableStateOf(!ready) }
     val small=compactText()
     fun degrees(n: Int?)=n?.let { "$it°" } ?: "—"
-    val summary="ОЖ ${degrees(w.water)}   Масло ${degrees(w.oil)}"
-    Surface(shape=MaterialTheme.shapes.large,color=sheet) {
-        Column(Modifier.fillMaxWidth().clickable(role=Role.Button,
-            onClickLabel=if (expanded) "Свернуть прогрев" else "Развернуть прогрев") { expanded=!expanded }
-            .padding(horizontal=16.dp)) {
-            Row(Modifier.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,
+    val summary=Ui.heatSummary(degrees(w.water), degrees(w.oil))
+    if (civic) {
+        CivicRow(Ui.warm,Ui.warmTemperatures(w.water ?: "—",w.oil ?: "—"),R.drawable.coolant,expanded) { expanded=!expanded }
+        if (!expanded) return
+    }
+    Surface(shape=MaterialTheme.shapes.large,color=if (civic) paper else sheet) {
+        val action=if (civic) Modifier else Modifier.disclosure(expanded) { expanded=!expanded }.padding(horizontal=16.dp)
+        Column(Modifier.fillMaxWidth().then(action)) {
+            if (civic) TextButton(onClick={info=true}) { Text(Ui.howWarmUpIsEstimated) }
+            else Row(Modifier.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text(w.state.title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,color=color)
                 if (!expanded && !small && !alert) Small(summary)
                 if (expanded) IconButton(onClick={ info=true }) {
-                    Icon(Icons.Default.Info,"Как оценён прогрев",Modifier.size(20.dp),tint=muted)
+                    Icon(Icons.Default.Info,Ui.howWarmUpIsEstimated,Modifier.size(20.dp),tint=muted)
                 }
-                Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null,tint=muted)
+                Chevron(expanded)
             }
             if (!expanded) {
                 if (small || alert) Text(if (alert) w.message else summary,Modifier.padding(bottom=12.dp),
                     style=MaterialTheme.typography.bodySmall,color=muted)
                 return@Column
             }
-            Small(if (idle) "Антифриз ${degrees(w.water)}   ·   Масло ${degrees(w.oil)}" else w.message)
+            Small(if (idle) Ui.heatDetails(degrees(w.water), degrees(w.oil)) else w.message)
             Spacer(Modifier.height(10.dp))
-            val first=if (idle) "Обороты" else "Антифриз"
-            val second=if (idle) "Цель ХХ" else "Масло"
+            val first=if (idle) Ui.engineSpeed else Ui.coolant
+            val second=if (idle) Ui.targetIdle else Ui.oil
             @Composable fun readings(modifier: Modifier) {
                 WarmReading(first,if (idle) w.rpm else w.water,mint,if (idle) 1600 else fk2Heat.coolantReady,idle,modifier)
                 WarmReading(second,if (idle) w.target else w.oil,color,if (idle) 1600 else fk2Heat.oilReady,idle,modifier)
@@ -80,12 +84,12 @@ import androidx.compose.ui.unit.sp
     }
     if (info) AlertDialog(onDismissRequest={info=false},title={
         Column {
-            Text("Как оценён прогрев")
+            Text(Ui.howWarmUpIsEstimated)
             Small(w.message)
         }
     },
-        text={Text("Цель холостого хода задаёт ЭБУ. Стабильность отмечаем после двух замеров при антифризе от ${fk2Heat.coolantCold} °C. В мороз и после долгой стоянки Honda советует несколько минут прогрева.\n\nЧастичный прогрев отмечаем после двух замеров масла от ${fk2Heat.oilPartial} °C. Для статуса «Прогрет» нужны два замера масла от ${fk2Heat.oilReady} °C при антифризе от ${fk2Heat.coolantReady} °C. При остывании масла ниже ${fk2Heat.oilReadyExit} °C статус снимается.\n\nЭто ориентиры приложения. Они не подтверждают готовность коробки или включение VTEC. Следи за штатными индикаторами.",Modifier.verticalScroll(rememberScrollState()))},
-        confirmButton={ TextButton(onClick={info=false}) { Text("Понятно") } })
+        text={Text(Ui.warmupExplanation(fk2Heat.coolantCold, fk2Heat.oilPartial, fk2Heat.oilReady, fk2Heat.coolantReady, fk2Heat.oilReadyExit),Modifier.verticalScroll(rememberScrollState()))},
+        confirmButton={ TextButton(onClick={info=false}) { Text(Ui.gotIt) } })
 }
 
 @Composable private fun WarmReading(label: String,reading: Int?,color: Color,goal: Int,rpm: Boolean,modifier: Modifier) {
@@ -121,7 +125,7 @@ import androidx.compose.ui.unit.sp
                         Text(value, color=if (stale) muted else ink,fontWeight=FontWeight.Bold,
                             fontSize=if (value.length>8) 16.sp else 25.sp)
                         Small(listOfNotNull(sensor.unit.takeIf { it.isNotEmpty() },
-                            if (age==null) "нет данных" else if (stale) "${age/1000} с назад" else null).joinToString(" · "))
+                            if (age==null) Ui.noDataInstrument else if (stale) Ui.secondsAgo(age/1000) else null).joinToString(" · "))
                     }
                 }
                 if (pair.size<columns) Spacer(Modifier.weight(1f))
@@ -137,12 +141,12 @@ import androidx.compose.ui.unit.sp
     BackHandler { close() }
     Surface(color=paper,modifier=Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding().padding(horizontal=16.dp)) {
-            EditorHeader("Скорость опроса",close,{save(tempo,order)},true)
+            EditorHeader(Ui.pollingSpeed,close,{save(tempo,order)},true)
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=20.dp),
                 verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                if (active) Small("Изменения вступят в силу при следующем подключении.")
+                if (active) Small(Ui.changesApplyTheNextTimeYou)
                 Sheet {
-                    Heading("Темп запросов")
+                    Heading(Ui.requestRate)
                     if (compactText()) Column(Modifier.selectableGroup()) {
                         Pace.entries.forEach { item ->
                             RadioOption(item.title,"",tempo==item) { tempo=item }
@@ -160,12 +164,12 @@ import androidx.compose.ui.unit.sp
                             }
                         }
                     }
-                    Small("Интервал от ${tempo.minimum} мс · пауза после ответа от ${tempo.pause} мс")
-                    if (tempo==Pace.FAST) Text("Повышенная нагрузка на CAN. Сначала проверь на стоянке.",
+                    Small(Ui.minimumIntervalMsPauseAfterReply(tempo.minimum, tempo.pause))
+                    if (tempo==Pace.FAST) Text(Ui.higherCanLoadTestWhileParked,
                         style=MaterialTheme.typography.bodySmall,color=accent)
                 }
                 if (honda) Sheet {
-                    Heading("Приоритет")
+                    Heading(Ui.priority)
                     Column(Modifier.selectableGroup()) {
                         Priority.entries.forEachIndexed { i,item ->
                             if (i>0) HorizontalDivider()
@@ -173,9 +177,9 @@ import androidx.compose.ui.unit.sp
                         }
                     }
                 }
-                else Small("Приоритет групп доступен в профиле Honda FK2.")
-                Small("Частота зависит от адаптера и блоков. При повторных ошибках опрос замедлится, при тайм-ауте соединение закроется.")
-                Small("Для измерения выбери адаптер на главной и нажми «Замер скорости · 60 с».")
+                else Small(Ui.groupPriorityIsAvailableInThe)
+                Small(Ui.theRateDependsOnTheAdapter)
+                Small(Ui.chooseAnAdapterOnTheDashboard)
             }
         }
     }
@@ -194,22 +198,22 @@ import androidx.compose.ui.unit.sp
 
 @Composable internal fun TestResults(p: Panel) {
     var expand by remember { mutableStateOf(false) }
-    val names=mapOf("2490" to "Передача","24D0" to "Привод","2480" to "Скольжение",
-        "2610" to "Двигатель","2612" to "Дроссель","2611" to "Смесь")
+    val names=mapOf("2490" to Ui.gear,"24D0" to Ui.actuator,"2480" to Ui.slip,
+        "2610" to Ui.engine,"2612" to Ui.throttle,"2611" to Ui.mixture)
     Sheet {
-        Heading(if (p.testing) "Замер · ${p.testMs/1000} из 60 с" else "Результаты замера")
+        Heading(if (p.testing) Ui.testingOf60S(p.testMs/1000) else Ui.testResults)
         if (p.testing) LinearProgressIndicator(progress={ (p.testMs/TEST_MS.toFloat()).coerceIn(0f,1f) },
             modifier=Modifier.fillMaxWidth())
         val count=p.results.sumOf { it.replies }
-        val rate=if (p.testMs>0) "%.2f".format(count*1000.0/p.testMs) else "—"
-        Small("$rate ответа/с · получено $count · ошибок ${p.results.sumOf { it.errors }}")
+        val rate=if (p.testMs>0) "%.2f".format(uiLocale,count*1000.0/p.testMs) else "—"
+        Small(Ui.repliesSReceivedErrors(rate, count, p.results.sumOf { it.errors }))
         val rows=p.results.sortedBy { if (it.group in names) 0 else 1 }
         for (r in if (expand) rows else rows.take(6)) {
             HorizontalDivider()
-            val hz=r.meanInterval?.takeIf { it>0 }?.let { "%.2f Гц".format(1000.0/it) } ?: "—"
+            val hz=r.meanInterval?.takeIf { it>0 }?.let { Ui.rateFormat.format(uiLocale,1000.0/it) } ?: "—"
             Text("${names[r.group] ?: r.group}  ·  $hz",style=MaterialTheme.typography.titleMedium)
-            Small("Ответов ${r.replies} · ошибок ${r.errors} · задержка ${r.meanDelay ?: "—"} мс\nИнтервал ${r.meanInterval ?: "—"} мс · макс. ${r.maxInterval ?: "—"} мс")
+            Small(Ui.rateSummary(r.replies, r.errors, r.meanDelay ?: "—", r.meanInterval ?: "—", r.maxInterval ?: "—"))
         }
-        if (rows.size>6) TextButton(onClick={expand=!expand}) { Text(if (expand) "Свернуть" else "Все группы (${rows.size})") }
+        if (rows.size>6) TextButton(onClick={expand=!expand}) { Text(if (expand) Ui.collapse else Ui.allGroups(rows.size)) }
     }
 }

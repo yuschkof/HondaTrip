@@ -33,11 +33,12 @@ internal fun clutchTrend(points: List<Point>,now: Long): ClutchTrend? {
 }
 
 data class Meter(val value: String, val time: Long)
+enum class SessionEnd { DISCONNECTED, REPLAY_FINISHED, FAILED }
 data class Panel(
     val active: Boolean=false, val replay: Boolean=false, val ready: Boolean=false,
     val recording: Boolean=false, val seconds: Long=0, val count: Int=0,
     val status: String="", val error: String="", val issues: Int=0, val elm: Boolean=false,
-    val values: Map<String,Meter> = emptyMap(), val rates: Map<String,String> = emptyMap(),
+    val values: Map<String,Meter> = emptyMap(), val rates: Map<String,Double?> = emptyMap(),
     val plots: Map<String,List<Point>> = emptyMap(), val failures: Map<String,String> = emptyMap(),
     val paused: Boolean=false, val speed: Int=1, val honda: Boolean=false, val position: String="", val refreshed: Long=0,
     val thermal: ThermalSnapshot?=null, val intervals: Map<String,Long> = emptyMap(), val pairMs: Long?=null,
@@ -46,8 +47,25 @@ data class Panel(
     val testing: Boolean=false, val testMs: Long=0, val results: List<GroupResult> = emptyList(),
     val readingCodes: Boolean=false, val faults: FaultRead?=null, val shifts: List<ShiftTime> = emptyList(),
     val vehicle: VehicleState = VehicleState(), val notes: List<Long> = emptyList(),
-    val slipTrace: List<Point> = emptyList(), val source: String=""
+    val slipTrace: List<Point> = emptyList(), val source: String="", val end: SessionEnd?=null
 )
+
+// A paused replay keeps its samples across language changes.
+internal fun Panel.rate(group: String) = rates[group]?.let { displayNumber(it.toString()) }
+
+private fun replayStatus(source: String) = when (source) {
+    "parking.tsv" -> Ui.parkedEngineAndGearbox
+    "shift.tsv" -> Ui.manoeuvresThreeDRChanges
+    else -> Ui.replayTripService + source.removeSuffix(".csv")
+}
+
+internal val Panel.displayStatus: String
+    get() = when (end) {
+        SessionEnd.DISCONNECTED -> Ui.disconnected
+        SessionEnd.REPLAY_FINISHED -> Ui.clipEndedReplies(count)
+        SessionEnd.FAILED -> Ui.sessionEnded
+        null -> if (replay && ready && source.isNotEmpty()) replayStatus(source) else status
+    }
 
 class TripService : Service() {
     companion object {
@@ -151,12 +169,19 @@ class TripService : Service() {
         super.onDestroy()
     }
 
+    @SuppressLint("MissingPermission")
+    internal fun refreshNotification() {
+        val notifications=getSystemService(NotificationManager::class.java)
+        notifications.createNotificationChannel(NotificationChannel("trip",Ui.trip,NotificationManager.IMPORTANCE_LOW))
+        notifications.notify(1,notification())
+    }
+
     private fun notification(): Notification {
         val pending = PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this,"trip").setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle(if (replay) "H-Shift • Воспроизведение" else "H-Shift • Bluetooth")
-            .setContentText(if (journal!=null) "Идёт запись • нажми, чтобы открыть" else "Мониторинг параметров")
+            .setContentTitle(if (replay) Ui.hShiftPlayback else "H-Shift • Bluetooth")
+            .setContentText(if (journal!=null) Ui.recordingTapToOpen else Ui.monitoringSensors)
             .setContentIntent(pending).setOngoing(true).build()
     }
 
@@ -171,20 +196,21 @@ class TripService : Service() {
         passive=!replay && intent.getBooleanExtra("passive",false)
         running=true
         instance=this
-        status = if (replay) "Загрузка фрагмента" else "Подключение Bluetooth"
+        status = if (replay) Ui.loadingClip else Ui.connectingViaBluetooth
         publish()
         try {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel("trip","Поездка",NotificationManager.IMPORTANCE_LOW))
+                NotificationChannel("trip",Ui.trip,NotificationManager.IMPORTANCE_LOW))
             if (Build.VERSION.SDK_INT>=34) startForeground(1,notification(),if (replay)
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             else startForeground(1,notification())
         } catch (e: Exception) {
-            panel=Panel(error="Сервис недоступен • проверь разрешения Bluetooth")
+            panel=Panel(error=Ui.serviceUnavailableCheckBluetoothPermissions)
             stopSelf()
             return START_NOT_STICKY
         }
         thread(name="HondaTrip") {
+            var end: SessionEnd?=null
             val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"HondaTrip:poll")
             try {
                 wake.acquire()
@@ -194,32 +220,33 @@ class TripService : Service() {
                 } finally {
                     wake.release()
                 }
-                if (!running) status="Отключено"
-                else if (benchmark) status="Замер завершён · $status"
+                if (!running) end=SessionEnd.DISCONNECTED
+                else if (replay) end=SessionEnd.REPLAY_FINISHED
+                else if (benchmark) status=Ui.testComplete(status)
                 else if (probe) {
                     val gotRobot=rates.keys.any { it.startsWith("24") }
                     val gotFi=rates.keys.any { it.startsWith("26") }
                     status+="\nOBD "+(if ("010C" in rates) "✓" else "—")
                     if (honda) status+="  ·  PGM-FI "+(if (gotFi) "✓" else "—")+"  ·  i-SHIFT "+(if (gotRobot) "✓" else "—")
-                    status+="\nЖурнал сохранён в «Поездки → ELM»"
+                    status+=Ui.nlogSavedToTripsElm
                 }
             } catch (e: Exception) {
-                status=if (running) "Сеанс завершён" else "Отключено"
+                end=if (running) SessionEnd.FAILED else SessionEnd.DISCONNECTED
                 if (running) error=when(e) {
-                    is SecurityException -> "Разреши доступ к Bluetooth"
-                    is java.io.IOException -> if (e.message=="Тайм-аут ELM") "Тайм-аут ELM" else
-                        "Ошибка связи или файла • проверь адаптер, Car Scanner и память"
-                    else -> e.message ?: "Ошибка сеанса"
+                    is SecurityException -> Ui.allowBluetoothAccess
+                    is java.io.IOException -> if (e.message=="Тайм-аут ELM") statusText("Тайм-аут ELM") else
+                        Ui.connectionOrFileErrorCheckAdapter
+                    else -> e.message?.let(::statusText) ?: Ui.sessionError
                 }
             } finally {
                 running=false
                 runCatching { socket?.close() }
                 for (j in listOfNotNull(journal,diagnostic)) runCatching { j.finish() }
-                    .onFailure { error="Ошибка записи • проверь свободное место" }
+                    .onFailure { error=Ui.recordingFailedCheckFreeSpace }
                 journal=null
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
-                panel=Panel(status=status,error=error,issues=errors,count=total,
+                panel=Panel(status=if (end==null) status else "",end=end,error=error,issues=errors,count=total,
                     testMs=test?.let { now()-it.start } ?: 0,results=test?.results().orEmpty())
             }
         }
@@ -228,7 +255,7 @@ class TripService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun connect(address: String) {
-        val bt = getSystemService(BluetoothManager::class.java).adapter ?: error("Нет Bluetooth Classic")
+        val bt = getSystemService(BluetoothManager::class.java).adapter ?: error(Ui.bluetoothClassicUnavailable)
         val device = bt.getRemoteDevice(address)
         if (!passive) diagnostic=Journal(directory,"ELM",profile,emptyList(),now())
         if (probe) checkedAdapter=null
@@ -241,7 +268,7 @@ class TripService : Service() {
             if (!running) return
             if (passive) {
                 val protocol=checkNotNull(checkedAdapter?.takeIf { it.first==address }?.second) {
-                    "Сначала проверь связь с этим адаптером"
+                    Ui.testThisAdapterSConnectionFirst
                 }
                 status=listenCan(wire,protocol,{running}) { status=it; publish() }
                 return
@@ -294,11 +321,7 @@ class TripService : Service() {
     private fun play(source: String,resume: Long) {
         val csv = source.endsWith(".csv")
         require(source==File(source).name)
-        status = when (source) {
-            "parking.tsv" -> "Стоянка • двигатель и коробка"
-            "shift.tsv" -> "Манёвры • три смены D/R"
-            else -> "Просмотр • "+source.removeSuffix(".csv")
-        }
+        status=replayStatus(source)
         fun open()=if (csv) File(directory,source).inputStream() else assets.open(source)
         ReplayCursor(csv,::open).use { cursor ->
             replayName=source
@@ -371,7 +394,6 @@ class TripService : Service() {
                 if (csv && !seeking) library.position(source,if (cursor.finished) 0 else elapsedMs)
             }
         }
-        status="Фрагмент завершён • $total ответов"
     }
 
     private fun resetReplay() {
@@ -396,7 +418,7 @@ class TripService : Service() {
         // Keep diagnostic transactions out of recordings, replay and cadence metrics.
         if (s.request=="03") {
             faults=if (s.status=="OK") FaultRead(s.received,s.rx,storedCodes(s.payload))
-                else FaultRead(s.received,s.rx,emptyList(),s.status)
+                else FaultRead(s.received,s.rx,emptyList(),statusText(s.status))
             faultRequest.set(false)
             publish()
             return
@@ -404,7 +426,7 @@ class TripService : Service() {
         test?.accept(s)
         if (benchmark && s.data?.values?.any { (key,v) ->
                 key in listOf("speed_kmh","FI_VSP") && (v.toDoubleOrNull() ?: 0.0)>0
-            }==true) error("Замер остановлен · автомобиль движется")
+            }==true) error(Ui.testStoppedVehicleMoving)
         if (s.request.startsWith("AT")) {
             if (s.request=="ATE0" && s.status=="OK") elm=true
             return
@@ -418,8 +440,8 @@ class TripService : Service() {
         if (s.data==null && s.status!="OK") {
             errors++
             val key=s.request.removePrefix("22")
-            failures[key]=s.status
-            error="$key • ${s.status}"
+            failures[key]=statusText(s.status)
+            error="$key • ${failures[key]}"
             val bad=decoder.fields.filter { it.group==key }.map { it.key }+decoder.extraKeys(key)
             bad.forEach { values.remove(it) }
             if ("TCM_CLTMP" in bad) plots.remove("TCM_CLTMP")
@@ -458,8 +480,8 @@ class TripService : Service() {
         val t=if (replay) replayTime else now()
         val hz=rates.mapValues { (_,times) ->
             times.removeAll { it < t-10000 }
-            if (times.size<2 || t-times.last()>3000 || times.first()==times.last()) "—"
-            else displayNumber(((times.size-1)*1000.0/(times.last()-times.first())).toString())
+            if (times.size<2 || t-times.last()>3000 || times.first()==times.last()) null
+            else (times.size-1)*1000.0/(times.last()-times.first())
         }
         val ready=if (replay) position.isNotEmpty() else total>0 && !probe && !checking && !benchmark
         panel=Panel(true,replay,ready,journal!=null,journal?.let { (now()-it.since)/1000 } ?: 0,

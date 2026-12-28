@@ -41,19 +41,19 @@ private class Signal(c: List<String>) {
     }
 }
 
-val obd = listOf(
-    Field("ECM_rpm","010C","об/мин","Обороты двигателя"),
-    Field("speed_kmh","010D","км/ч","Скорость"),
-    Field("MAP_kPa","010B","кПа","Давление во впуске"),
-    Field("throttle_pct","0111","%","Дроссель"),
-    Field("load_pct","0104","%","Нагрузка"),
-    Field("ECT_C","0105","°C","Охлаждающая жидкость"),
-    Field("STFT_pct","0106","%","Краткосрочная коррекция"),
-    Field("LTFT_pct","0107","%","Долгосрочная коррекция"),
-    Field("timing_deg","010E","°","Опережение зажигания"),
-    Field("IAT_C","010F","°C","Температура воздуха"),
-    Field("MAF_gps","0110","г/с","Расход воздуха")
-).associateBy { it.group }
+val obd by languageValue { listOf(
+    Field("ECM_rpm","010C",Ui.rpm,Ui.engineSpeedDecoder),
+    Field("speed_kmh","010D",Ui.kmH,Ui.speed),
+    Field("MAP_kPa","010B",Ui.kpa,Ui.intakePressure),
+    Field("throttle_pct","0111","%",Ui.throttle),
+    Field("load_pct","0104","%",Ui.load),
+    Field("ECT_C","0105","°C",Ui.engineCoolant),
+    Field("STFT_pct","0106","%",Ui.shortTermFuelTrim),
+    Field("LTFT_pct","0107","%",Ui.longTermFuelTrim),
+    Field("timing_deg","010E","°",Ui.ignitionAdvance),
+    Field("IAT_C","010F","°C",Ui.intakeAirTemperature),
+    Field("MAF_gps","0110",Ui.gS,Ui.airFlow)
+).associateBy { it.group } }
 
 fun supported(payload: String): List<String> {
     require(payload.startsWith("4100") && payload.length == 12) { "Маска PID" }
@@ -73,7 +73,10 @@ private val masks = mapOf(
     "2670" to "C3F7D6C007C8"
 )
 
-class Decoder(stream: InputStream) {
+class Decoder(stream: InputStream, translations: InputStream? = null) {
+    private val localized = translations?.bufferedReader()?.useLines { lines ->
+        lines.map { it.split('\t') }.associateBy { it[0] }
+    }.orEmpty()
     private val rows = stream.bufferedReader().useLines { lines -> lines.map { it.split('\t') }.toList() }
     val profile = rows.first().joinToString("@")
     val dids = rows.filter { it[0]=="D" }.associate {
@@ -84,9 +87,12 @@ class Decoder(stream: InputStream) {
     private val extraKeys = extra.mapValues { (_,signals) -> signals.map { it.field.key } }
     internal fun extraKeys(group: String) = extraKeys[group].orEmpty()
     val help = rows.filter { it[0]=="H" }.associate {
-        it[1] to ParameterHelp(it[2],it[3],it[4].toDoubleOrNull(),it[5].toDoubleOrNull())
+        it[1] to ParameterHelp(it[2],localized[it[1]]?.get(2) ?: it[3],it[4].toDoubleOrNull(),it[5].toDoubleOrNull())
     }
-    val fields = obd.values + signals.values.flatten().map { it.field }
+    val fields = obd.values + signals.values.flatten().map {
+        val f=it.field
+        localized[f.key]?.let { row -> f.copy(label=row[1]) } ?: f
+    }
     val columns = fields.map { it.key } + listOf("lever","request_code","actual_code","gear_estimate")
 
     // Null request only for offline data, where one HIM reply can contain several DIDs.

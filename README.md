@@ -9,7 +9,7 @@ Honda Civic 5D FK2 · Android 8+ · Bluetooth Classic ELM327</p>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/yuschkof/HondaTrip/releases/download/v1.4.0/HondaTrip-1.4.0.apk">Скачать APK 1.4.0</a></strong> · стабильная версия<br>
+  <strong><a href="https://github.com/yuschkof/HondaTrip/releases/download/v1.5.0/HondaTrip-1.5.0.apk">Скачать APK 1.5.0</a></strong> · стабильная версия<br>
   <a href="https://github.com/yuschkof/HondaTrip/releases">Все версии</a> · <a href="#elm327">Что уходит в машину</a> · <a href=".github/SECURITY.md">Как проверить APK</a>
 </p>
 
@@ -20,6 +20,8 @@ Honda Civic 5D FK2 · Android 8+ · Bluetooth Classic ELM327</p>
 </p>
 
 На графике видно, какое положение сцепления запросила коробка и куда дошёл привод. Рядом можно вывести обороты двигателя, передачу, напряжение и температуры. Запись сохраняется на телефоне. После поездки её можно воспроизвести или экспортировать в CSV.
+
+В [1.5.0](android/releases/1.5.0.md) можно выбрать русский или английский язык, настроить панель Civic и проверить обновления в отдельной вкладке «Настройки». В панели раздельно раскрываются данные двигателя, смеси и привода сцепления.
 
 В [1.4.0](android/releases/1.4.0.md) появились [панель Civic](android/README.md#панель-civic), метки поездок и продолжение повтора с места остановки. В разделе [«Анализ»](android/README.md#анализ) можно посмотреть переключения и статусы обучения i-SHIFT, прочитать поддерживаемые коды OBD-II или сравнить отчёты HDS. Новые команды OBD-II проверены на имитаторе. Совместимость с конкретным адаптером и автомобилем требует проверки на стоянке.
 
@@ -105,9 +107,9 @@ Honda Civic 5D FK2 · Android 8+ · Bluetooth Classic ELM327</p>
 
 ## Как проверить сборку
 
-- **Доступ к данным.** В [манифесте](android/app/src/main/AndroidManifest.xml) нет разрешения `INTERNET`. Поездки и журналы ELM хранятся локально. Перед отправкой CSV проверь даты и содержимое.
+- **Доступ к данным.** С 1.5.0 [манифест](android/app/src/main/AndroidManifest.xml) включает `INTERNET` для ручной проверки стабильной версии на GitHub. Фоновых проверок нет. Поездки и журналы ELM хранятся локально. Перед отправкой CSV проверь даты и содержимое.
 - **Проверки на GitHub.** [Сборка Android](.github/workflows/android-release.yml) запускает тесты, Android Lint и сверку декодера на архивных записях. [Проверка APK](tools/VerifyApk.java) проверяет пакет, флаг отладки и список разрешений. [CodeQL](.github/workflows/codeql.yml) анализирует код Android.
-- **Подпись.** У APK 1.4.0 пакет `io.hondatrip` и [сертификат от версии 1.0.0](android/signing.sha256). Сборки из pull request получают отдельный пакет `io.hondatrip.dev` и временный ключ. [Проверка подписи и содержимого APK](.github/SECURITY.md).
+- **Подпись.** У APK 1.5.0 пакет `io.hondatrip` и [сертификат от версии 1.0.0](android/signing.sha256). Сборки из pull request получают отдельный пакет `io.hondatrip.dev` и временный ключ. [Проверка подписи и содержимого APK](.github/SECURITY.md).
 
 ## Разработка и данные
 

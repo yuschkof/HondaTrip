@@ -1,18 +1,23 @@
 package io.hondatrip
 
-enum class Pace(val title: String, val pause: Long, val minimum: Long) {
-    CALM("Бережный",100,350),
-    NORMAL("Обычный",30,120),
-    FAST("Быстрый",5,80);
+enum class Pace(private val titleText: () -> String, val pause: Long, val minimum: Long) {
+    CALM({ Ui.gentle },100,350),
+    NORMAL({ Ui.normal },30,120),
+    FAST({ Ui.fast },5,80);
+
+    val title get() = titleText()
 
     fun delay(duration: Long) = maxOf(pause, minimum-duration)
 }
 
-enum class Priority(val title: String, val hint: String) {
-    DAILY("Повседневный","Обычная очередь всех датчиков"),
-    SHIFT("i-SHIFT","Передача, привод и скольжение чаще"),
-    ENGINE("Двигатель","Обороты, дроссель и смесь чаще"),
-    BOTH("Коробка + двигатель","Шесть основных групп каждый круг, остальные по очереди");
+enum class Priority(private val titleText: () -> String, private val hintText: () -> String) {
+    DAILY({ Ui.everyday },{ Ui.pollAllSensorsInSequence }),
+    SHIFT({ "i-SHIFT" },{ Ui.prioritiseGearActuatorAndSlip }),
+    ENGINE({ Ui.engine },{ Ui.prioritiseRpmThrottleAndMixture }),
+    BOTH({ Ui.gearboxEngine },{ Ui.readSixKeyGroupsEachCycle });
+
+    val title get() = titleText()
+    val hint get() = hintText()
 
     companion object {
         fun from(key: String?) = entries.find { it.name==key } ?: DAILY

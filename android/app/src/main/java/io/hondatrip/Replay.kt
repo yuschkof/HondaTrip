@@ -60,7 +60,7 @@ internal class ReplayCursor(private val csv: Boolean, private val open: () -> In
 
     init {
         try {
-            val first=checkNotNull(read()) { "В записи нет данных" }
+            val first=checkNotNull(read()) { Ui.noDataInRecording }
             next=first
             start=first.received.toEpochMilli()
             duration=(last().received.toEpochMilli()-start).coerceAtLeast(0)

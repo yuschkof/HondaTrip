@@ -6,101 +6,103 @@ import java.math.RoundingMode
 internal fun displayNumber(raw: String): String {
     if ('.' !in raw) return raw
     val value = raw.toBigDecimalOrNull() ?: return raw
-    return value.setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString().replace('.', ',')
+    return value.setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString().replace('.', decimalSeparator)
 }
 
 internal fun sensorValue(raw: String) = when (raw) {
-    "ON" -> "Вкл."
-    "OFF" -> "Выкл."
-    "Active", "ACTIVE" -> "Активно"
-    "Inactive", "INACTIVE" -> "Неактивно"
-    "Enable", "ENABLE" -> "Разрешено"
-    "Disable", "DISABLE" -> "Отключено"
-    "Open", "OPEN" -> "Открыто"
-    "Closed", "CLOSE" -> "Закрыто"
-    "CLOSED" -> "Замкнутый контур"
-    "Learnt", "Completed", "COMPLETED" -> "Завершено"
-    "Not learnt", "Not completed", "Not Completed" -> "Не завершено"
-    "Learning" -> "Обучение"
-    "Failed" -> "Ошибка"
-    "Fitted" -> "Установлено"
-    "Not Fitted" -> "Отсутствует"
-    "Auto" -> "Авто"
-    "Manual" -> "Ручной"
-    "Neutral" -> "Нейтраль"
-    "Reverse" -> "Задняя"
-    "1st", "2nd", "3rd", "4th", "5th", "6th" -> "${raw.first()}-я"
-    "transition" -> "Смена"
-    "12.5V", "14.5V" -> displayNumber(raw.dropLast(1)) + " В"
+    "ON" -> Ui.on
+    "OFF" -> Ui.off
+    "Active", "ACTIVE" -> Ui.active
+    "Inactive", "INACTIVE" -> Ui.inactive
+    "Enable", "ENABLE" -> Ui.enabled
+    "Disable", "DISABLE" -> Ui.disabled
+    "Open", "OPEN" -> Ui.open
+    "Closed", "CLOSE" -> Ui.closed
+    "CLOSED" -> Ui.closedLoop
+    "Learnt", "Completed", "COMPLETED" -> Ui.complete
+    "Not learnt", "Not completed", "Not Completed" -> Ui.incomplete
+    "Learning" -> Ui.learning
+    "Failed" -> Ui.error
+    "Fitted" -> Ui.fitted
+    "Not Fitted" -> Ui.notFitted
+    "Auto" -> Ui.auto
+    "Manual" -> Ui.manual
+    "Neutral" -> Ui.neutral
+    "Reverse" -> Ui.reverse
+    "1st", "2nd", "3rd", "4th", "5th", "6th" -> raw.takeIf { english } ?: Ui.ordinal(raw.first())
+    "transition" -> Ui.shifting
+    "12.5V", "14.5V" -> displayNumber(raw.dropLast(1)) + Ui.voltSuffix
     else -> displayNumber(raw)
 }
 
-private val units = mapOf(
-    "rpm" to "об/мин", "km/h" to "км/ч", "mm" to "мм", "Nm" to "Н·м",
-    "kPa" to "кПа", "MPa" to "МПа", "g/s" to "г/с", "V" to "В", "mA" to "мА",
-    "A" to "А", "ms" to "мс", "s" to "с", "km" to "км"
-)
+private val units by languageValue { mapOf(
+    "rpm" to Ui.rpm, "km/h" to Ui.kmH, "mm" to Ui.mm, "Nm" to Ui.nM,
+    "kPa" to Ui.kpa, "MPa" to Ui.mpa, "g/s" to Ui.gS, "V" to Ui.v, "mA" to Ui.ma,
+    "A" to Ui.a, "ms" to Ui.ms, "s" to Ui.second, "km" to Ui.km
+) }
 
-private val titles = mapOf(
-    "FI_NE" to "Обороты двигателя", "FI_VSP" to "Скорость", "FI_VB" to "Напряжение аккумулятора",
-    "FI_ECT" to "Температура антифриза", "FI_ECT2A" to "Антифриз в радиаторе",
-    "FI_IAT" to "Температура воздуха на впуске", "FI_MAP" to "Давление во впуске",
-    "FI_GAIR" to "Расход воздуха", "FI_CLV" to "Нагрузка двигателя",
-    "FI_BARO" to "Атмосферное давление", "FI_ABSTH" to "Открытие дросселя",
-    "FI_RELTH" to "Относительное положение дросселя", "FI_APP" to "Педаль газа",
-    "FI_APP1" to "Педаль газа · канал A", "FI_APP2" to "Педаль газа · канал B",
-    "FI_APPS1" to "Напряжение педали · A", "FI_APPS2" to "Напряжение педали · B",
-    "FI_RELTHW" to "Угол дросселя", "FI_THO" to "Заданный угол дросселя",
-    "FI_THICMD" to "Заданный угол на холостом ходу", "FI_THREQCRU" to "Запрос круиз-контроля",
-    "FI_TOUT" to "Длительность впрыска", "FI_FC" to "Отключение впрыска",
-    "FI_FCDEC" to "Отсечка при замедлении", "FI_LAMBDA" to "Лямбда",
-    "FI_KLAF" to "Краткосрочная коррекция", "FI_KLAFAVE" to "Долгосрочная коррекция",
-    "FI_FSS" to "Режим подачи топлива", "FI_KNRTD" to "Коррекция по детонации",
-    "FI_OPSWR" to "Датчик давления масла", "FI_EOP" to "Давление масла VTEC",
-    "FI_CNDOLVL" to "Контроль уровня масла", "FI_TCAT" to "Температура катализатора",
-    "FI_WARN" to "Индикатор Check Engine", "FI_ACC" to "Муфта кондиционера",
-    "FI_STS" to "Датчик стартера", "FI_SVSCMD" to "Команда клапана впуска",
-    "FI_DPCS" to "Продувка адсорбера", "FI_TRGIDL" to "Целевые обороты холостого хода",
-    "FI_CMFIRE" to "Пропуски · общее поле", "FI_MFCYL" to "Маска цилиндров",
-    "FI_NTDCA" to "Счётчик циклов A", "FI_NTDCB" to "Счётчик циклов B",
-    "FI_KCREND" to "Обучение датчика коленвала", "FI_CNLHSTAT0" to "Обучение на высоких оборотах",
-    "FI_DTDC" to "Распредвал · нет импульса", "FI_DCRK" to "Коленвал · нет импульса",
-    "FI_NTDC" to "Распредвал · помехи", "FI_NCRK" to "Коленвал · помехи",
-    "TCM_CLTPOSRQ" to "Заданное положение", "TCM_CLTPOSACT" to "Фактическое положение",
-    "TCM_ECLAMT" to "Проскальзывание сцепления", "TCM_CLMTMP" to "Температура привода",
-    "TCM_TPSHORT" to "Точка контакта · краткосрочная", "TCM_TPMEDIUM" to "Точка контакта · средняя",
-    "TCM_TPLONG" to "Точка контакта · долгосрочная", "TCM_TMGRREQ" to "Запрошенная передача",
-    "TCM_TMGRACT" to "Включённая передача", "TCM_TRQACT" to "Крутящий момент",
-    "TCM_NEW" to "Обороты двигателя", "TCM_NEIDLE" to "Целевые обороты холостого хода",
-    "TCM_FRCOEFGA" to "Общий коэффициент", "TCM_SLCTNWDTH" to "Ширина нейтрали",
-    "TCM_AMTFTBRK" to "Педаль тормоза", "TCM_HNDBRK" to "Стояночный тормоз",
-    "TCM_ABSACT" to "Работа ABS", "TCM_VSAACT" to "Работа VSA",
-    "TCM_VBAMT" to "Напряжение блока коробки", "TCM_PCBTMP" to "Температура платы",
-    "TCM_APSAMT" to "Положение педали газа", "TCM_AMTCRP" to "Ползущий режим",
-    "TCM_FTBRKOR" to "Тормоз · сигнал ИЛИ", "TCM_FTBRKAND" to "Тормоз · сигнал И",
-    "TCM_SHFTRWD" to "Положение D"
-)
+private val titles by languageValue { mapOf(
+    "FI_NE" to Ui.engineSpeedDecoder, "FI_VSP" to Ui.speed, "FI_VB" to Ui.batteryVoltage,
+    "FI_ECT" to Ui.coolantTemperature, "FI_ECT2A" to Ui.radiatorCoolant,
+    "FI_IAT" to Ui.intakeAirTemperatureSensorCatalog, "FI_MAP" to Ui.intakePressure,
+    "FI_GAIR" to Ui.airFlow, "FI_CLV" to Ui.engineLoad,
+    "FI_BARO" to Ui.barometricPressure, "FI_ABSTH" to Ui.throttleOpening,
+    "FI_RELTH" to Ui.relativeThrottlePosition, "FI_APP" to Ui.acceleratorPedal,
+    "FI_APP1" to Ui.acceleratorChannelA, "FI_APP2" to Ui.acceleratorChannelB,
+    "FI_APPS1" to Ui.pedalVoltageA, "FI_APPS2" to Ui.pedalVoltageB,
+    "FI_RELTHW" to Ui.throttleAngle, "FI_THO" to Ui.targetThrottleAngle,
+    "FI_THICMD" to Ui.targetIdleAngle, "FI_THREQCRU" to Ui.cruiseRequest,
+    "FI_TOUT" to Ui.injectionDuration, "FI_FC" to Ui.fuelCutSensorCatalog,
+    "FI_FCDEC" to Ui.decelerationFuelCut, "FI_LAMBDA" to Ui.lambda,
+    "FI_KLAF" to Ui.shortTermFuelTrim, "FI_KLAFAVE" to Ui.longTermFuelTrim,
+    "FI_FSS" to Ui.fuelSystemStatus, "FI_KNRTD" to Ui.knockCorrection,
+    "FI_OPSWR" to Ui.oilPressureSwitch, "FI_EOP" to Ui.vtecOilPressure,
+    "FI_CNDOLVL" to Ui.oilLevelMonitor, "FI_TCAT" to Ui.catalystTemperature,
+    "FI_WARN" to Ui.checkEngineLight, "FI_ACC" to Ui.aCClutch,
+    "FI_STS" to Ui.starterSwitch, "FI_SVSCMD" to Ui.intakeValveCommand,
+    "FI_DPCS" to Ui.evapPurge, "FI_TRGIDL" to Ui.targetIdleSpeed,
+    "FI_CMFIRE" to Ui.misfiresCombinedField, "FI_MFCYL" to Ui.cylinderMask,
+    "FI_NTDCA" to Ui.cycleCounterA, "FI_NTDCB" to Ui.cycleCounterB,
+    "FI_KCREND" to Ui.crankshaftPositionLearning, "FI_CNLHSTAT0" to Ui.highRpmLearning,
+    "FI_DTDC" to Ui.camshaftMissingPulse, "FI_DCRK" to Ui.crankshaftMissingPulse,
+    "FI_NTDC" to Ui.camshaftNoise, "FI_NCRK" to Ui.crankshaftNoise,
+    "TCM_CLTPOSRQ" to Ui.targetPosition, "TCM_CLTPOSACT" to Ui.actualPosition,
+    "TCM_ECLAMT" to Ui.clutchSlip, "TCM_CLMTMP" to Ui.actuatorTemperature,
+    "TCM_TPSHORT" to Ui.contactPointShortTerm, "TCM_TPMEDIUM" to Ui.contactPointMediumTerm,
+    "TCM_TPLONG" to Ui.contactPointLongTerm, "TCM_TMGRREQ" to Ui.requestedGearSensorCatalog,
+    "TCM_TMGRACT" to Ui.engagedGear, "TCM_TRQACT" to Ui.torqueSensorCatalog,
+    "TCM_NEW" to Ui.engineSpeedDecoder, "TCM_NEIDLE" to Ui.targetIdleSpeed,
+    "TCM_FRCOEFGA" to Ui.overallCoefficient, "TCM_SLCTNWDTH" to Ui.neutralWidth,
+    "TCM_AMTFTBRK" to Ui.brakePedal, "TCM_HNDBRK" to Ui.parkingBrake,
+    "TCM_ABSACT" to Ui.absOperation, "TCM_VSAACT" to Ui.vsaOperation,
+    "TCM_VBAMT" to Ui.transmissionModuleVoltage, "TCM_PCBTMP" to Ui.circuitBoardTemperature,
+    "TCM_APSAMT" to Ui.acceleratorPosition, "TCM_AMTCRP" to Ui.creepMode,
+    "TCM_FTBRKOR" to Ui.brakeOrSignal, "TCM_FTBRKAND" to Ui.brakeAndSignal,
+    "TCM_SHFTRWD" to Ui.dPosition
+) }
 
 private fun Field.shortTitle(): String = titles[key] ?: when {
-    key.startsWith("FI_NMFA") -> "Цилиндр ${key.last()} · пропуски A"
-    key.startsWith("FI_NMFB") -> "Цилиндр ${key.last()} · пропуски B"
-    key.startsWith("TCM_ENDPOSGR") -> "Обучение привода · ${key.last()}"
-    key.startsWith("TCM_SYNCPOSG") -> "Обучение синхронизации · ${key.last()}"
-    key.startsWith("TCM_SYNCPOS") -> "Синхронизация · ${key.last()}"
-    key.startsWith("TCM_AMTCLTP") -> "Обучение сцепления · точка ${key.last()}"
-    key.startsWith("TCM_FRCOEF") -> "Коэффициент трения №${key[key.lastIndex-1]}"
-    key.startsWith("TCM_SFTPOSGR") -> "Ход включения · передача ${key.last()}"
-    key.startsWith("TCM_SLCTPOSGR") -> "Выбор ряда · передача ${key.last()}"
+    key.startsWith("FI_NMFA") -> Ui.cylinderMisfiresA(key.last())
+    key.startsWith("FI_NMFB") -> Ui.cylinderMisfiresB(key.last())
+    key.startsWith("TCM_ENDPOSGR") -> Ui.actuatorLearning(key.last())
+    key.startsWith("TCM_SYNCPOSG") -> Ui.synchronizerLearning(key.last())
+    key.startsWith("TCM_SYNCPOS") -> Ui.synchronizer(key.last())
+    key.startsWith("TCM_AMTCLTP") -> Ui.clutchLearningPoint(key.last())
+    key.startsWith("TCM_FRCOEF") -> Ui.frictionCoefficient(key[key.lastIndex-1])
+    key.startsWith("TCM_SFTPOSGR") -> Ui.shiftTravelGear(key.last())
+    key.startsWith("TCM_SLCTPOSGR") -> Ui.gateSelectionGear(key.last())
     else -> label.trim().replace("  ", " ")
 }
 
-internal enum class Section(val title: String, val gearbox: Boolean = false) {
-    MAIN("Основные показатели"), MISFIRES("Пропуски по цилиндрам"), OIL("Масло"),
-    FUEL("Топливо и смесь"), AIR("Впуск и дроссель"), IGNITION("Зажигание и детонация"),
-    ELECTRICAL("Питание и запуск"), AUX("Охлаждение и кондиционер"), CONTROL("Педали и круиз-контроль"),
-    OTHER("Другие параметры двигателя"), OBD("Стандартные датчики OBD-II"),
-    CLUTCH("Сцепление", true), GEARS("Передачи и селектор", true), ADAPT("Адаптации", true),
-    DRIVE("Двигатель и колёса", true), BRAKE("Тормоза", true), BOX("Сигналы i-SHIFT", true)
+internal enum class Section(private val titleText: () -> String, val gearbox: Boolean = false) {
+    MAIN({ Ui.keyReadings }), MISFIRES({ Ui.misfiresByCylinder }), OIL({ Ui.oil }),
+    FUEL({ Ui.fuelAndMixture }), AIR({ Ui.intakeAndThrottle }), IGNITION({ Ui.ignitionAndKnock }),
+    ELECTRICAL({ Ui.powerAndStarting }), AUX({ Ui.coolingAndAC }), CONTROL({ Ui.pedalsAndCruiseControl }),
+    OTHER({ Ui.otherEngineParameters }), OBD({ Ui.standardObdIiSensors }),
+    CLUTCH({ Ui.clutch }, true), GEARS({ Ui.gearsAndSelector }, true), ADAPT({ Ui.learningSensorCatalog }, true),
+    DRIVE({ Ui.engineAndWheels }, true), BRAKE({ Ui.brakes }, true), BOX({ Ui.iShiftSignals }, true);
+
+    val title get() = titleText()
 }
 
 private fun Field.section(): Section = when (group) {

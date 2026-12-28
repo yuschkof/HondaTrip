@@ -10,11 +10,13 @@ internal data class ThermalProfile(
 )
 internal val fk2Heat=ThermalProfile()
 
-internal enum class Heat(val title: String) {
-    NO_DATA("Нет данных"), OFF("Двигатель выключен"), COLD("Холодный запуск"),
-    IDLE("Холостой ход стабилен"), START("Плавный старт"),
-    GENTLE("Масло прогревается"), PARTIAL("Почти прогрет"), READY("Прогрет"),
-    CHECK("Проверь приборы")
+internal enum class Heat(private val titleText: () -> String) {
+    NO_DATA({ Ui.noData }), OFF({ Ui.engineOff }), COLD({ Ui.coldStart }),
+    IDLE({ Ui.idleStable }), START({ Ui.gentleStart }),
+    GENTLE({ Ui.oilWarmingUp }), PARTIAL({ Ui.almostWarm }), READY({ Ui.warm }),
+    CHECK({ Ui.checkInstruments });
+
+    val title get() = titleText()
 }
 
 internal data class Warmup(val state: Heat, val water: Int?, val oil: Int?, val message: String,
@@ -117,27 +119,27 @@ class ThermalSnapshot internal constructor(private val meters: Map<String,Meter>
         val oil=meters.latest(listOf("FI_OILT"),t,c.slowAge)
         val goal=meters.latest(listOf("FI_TRGIDL"),t,c.slowAge)
         fun show(state: Heat, text: String) = Warmup(state,water,oil,text,goal,rpm)
-        if (warning) return show(Heat.CHECK,"ЭБУ сообщил о Check Engine")
+        if (warning) return show(Heat.CHECK,Ui.ecuReportsCheckEngineLightOn)
         if ((water ?: 0)>c.coolantHigh || (oil ?: 0)>c.oilHigh)
-            return show(Heat.CHECK,"Температура выше ориентира")
-        if (rpm==null) return show(Heat.NO_DATA,"Ждём обороты двигателя")
-        if (rpm<c.runningRpm) return show(Heat.OFF,"Оценка после запуска")
-        if (pressureFlag) return show(Heat.CHECK,"Проверь индикатор давления масла")
+            return show(Heat.CHECK,Ui.temperatureAboveReference)
+        if (rpm==null) return show(Heat.NO_DATA,Ui.waitingForEngineSpeed)
+        if (rpm<c.runningRpm) return show(Heat.OFF,Ui.estimateAfterStart)
+        if (pressureFlag) return show(Heat.CHECK,Ui.checkTheOilPressureLight)
         if (water==null || water < -40)
-            return show(Heat.NO_DATA,"Нет актуальных данных об антифризе")
+            return show(Heat.NO_DATA,Ui.noRecentCoolantReading)
         if (!moved && speed==0 && water<c.coolantCold && goal!=null && goal>c.idleLimit)
-            return show(Heat.COLD,"Повышенные обороты холостого хода")
-        if (oil==null || oil < -40) return show(Heat.NO_DATA,"Нет актуальных данных о масле")
-        if (ready && water>=c.coolantReady) return show(Heat.READY,"Масло и антифриз прогреты")
-        if (oil>=c.oilReady && water>=c.coolantReady) return show(Heat.PARTIAL,"Проверяем следующий замер масла")
-        if (warm && water>=c.coolantCold) return show(Heat.PARTIAL,"Масло ещё набирает температуру")
+            return show(Heat.COLD,Ui.fastIdle)
+        if (oil==null || oil < -40) return show(Heat.NO_DATA,Ui.noRecentOilReading)
+        if (ready && water>=c.coolantReady) return show(Heat.READY,Ui.oilAndCoolantWarm)
+        if (oil>=c.oilReady && water>=c.coolantReady) return show(Heat.PARTIAL,Ui.checkingTheNextOilReading)
+        if (warm && water>=c.coolantCold) return show(Heat.PARTIAL,Ui.oilIsStillWarmingUp)
         if (!moved && speed==0 && water>=c.coolantCold && idleConfirmed && goal!=null &&
             kotlin.math.abs(rpm-goal)<=c.idleTolerance)
-            return show(Heat.IDLE,"Обороты близки к цели ЭБУ")
-        if (!underway && speed!=null && speed>0) return show(Heat.START,"Разгоняйся плавно")
-        return show(Heat.GENTLE,"Разгоняйся плавно")
+            return show(Heat.IDLE,Ui.rpmNearEcuTarget)
+        if (!underway && speed!=null && speed>0) return show(Heat.START,Ui.accelerateGently)
+        return show(Heat.GENTLE,Ui.accelerateGently)
     }
 }
 
 internal fun Panel.warmup(now: Long) = thermal?.display(if (replay) sampleAge else if (paused) 0 else (now-refreshed).coerceAtLeast(0))
-    ?: Warmup(Heat.NO_DATA,null,null,"Ждём данные двигателя")
+    ?: Warmup(Heat.NO_DATA,null,null,Ui.waitingForEngineData)

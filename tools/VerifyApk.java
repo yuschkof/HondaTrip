@@ -71,8 +71,12 @@ class VerifyApk {
             if (!line.startsWith("uses-permission: name='")) throw new SecurityException(line);
             actual.add(line.split("'")[1]);
         }
-        if (!actual.equals(permissions)) throw new SecurityException("Unexpected permission set: " + actual);
-        System.out.println("Permission list OK (" + actual.size() + "), no INTERNET");
+        var code = java.util.regex.Pattern.compile(" versionCode='([0-9]+)'").matcher(info.lines().findFirst().orElseThrow());
+        if (!code.find()) throw new SecurityException("Missing version code");
+        var expected = new TreeSet<>(permissions);
+        if (Long.parseLong(code.group(1)) >= 8) expected.add("android.permission.INTERNET");
+        if (!actual.equals(expected)) throw new SecurityException("Unexpected permission set: " + actual);
+        System.out.println("Permission list OK (" + actual.size() + "), INTERNET: " + actual.contains("android.permission.INTERNET"));
         if (!signed) return;
 
         String cert = Files.readString(Path.of("android/signing.sha256")).trim();

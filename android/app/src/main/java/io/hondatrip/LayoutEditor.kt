@@ -25,8 +25,8 @@ import org.json.JSONObject
 internal data class Block(val title: String, val kind: String="", val keys: List<String> = emptyList(),
                           val visible: Boolean=true)
 
-internal val defaults = listOf(Block("Прогрев","heat"),Block("Сцепление","clutch"),
-    Block("Двигатель","engine"),Block("Пропуски зажигания","misfires"))
+internal val defaults get() = listOf(Block(Ui.warmUp,"heat"),Block(Ui.clutch,"clutch"),
+    Block(Ui.engine,"engine"),Block(Ui.misfiresCivicPanel,"misfires"))
 
 internal fun layoutJson(rows: List<Block>) = JSONArray().apply {
     rows.forEach { b ->
@@ -40,7 +40,8 @@ internal fun readLayout(text: String?): List<Block> = runCatching {
     List(json.length()) { i ->
         val b=json.getJSONObject(i)
         val keys=b.getJSONArray("keys")
-        Block(b.getString("title"),b.getString("kind"),List(keys.length()) { keys.getString(it) },b.getBoolean("visible"))
+        val kind=b.getString("kind")
+        Block(defaults.find { it.kind==kind }?.title ?: b.getString("title"),kind,List(keys.length()) { keys.getString(it) },b.getBoolean("visible"))
     }
 }.getOrDefault(defaults).sortedBy { it.kind!="heat" }
 
@@ -49,8 +50,8 @@ internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
 }.toList()
 
 @Composable private fun Arrows(index: Int, size: Int, move: (Int)->Unit) {
-    IconButton(enabled=index>0,onClick={move(index-1)}) { Icon(Icons.Default.KeyboardArrowUp,"Выше") }
-    IconButton(enabled=index<size-1,onClick={move(index+1)}) { Icon(Icons.Default.KeyboardArrowDown,"Ниже") }
+    IconButton(enabled=index>0,onClick={move(index-1)}) { Icon(Icons.Default.KeyboardArrowUp,Ui.moveUp) }
+    IconButton(enabled=index<size-1,onClick={move(index+1)}) { Icon(Icons.Default.KeyboardArrowDown,Ui.moveDown) }
 }
 
 @Composable internal fun LayoutEditor(original: List<Block>, sensors: List<Sensor>, save: (List<Block>)->Unit, back: ()->Unit) {
@@ -71,20 +72,20 @@ internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
         return
     }
     BackHandler { back() }
-    EditorHeader("Моя панель",back,{save(rows)},rows.any { it.visible })
+    EditorHeader(Ui.myDashboard,back,{save(rows)},rows.any { it.visible })
     LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        item { Small("Выбери блоки и расположи их в удобном порядке. В свои группы можно добавить любые датчики.") }
+        item { Small(Ui.chooseAndReorderSectionsCreateYour) }
         item {
             FilledTonalButton(onClick={editing=rows.size},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {
                 Icon(Icons.Default.Add,null)
-                Text("Создать группу")
+                Text(Ui.createGroup)
             }
         }
         itemsIndexed(rows) { i,b ->
             Surface(shape=MaterialTheme.shapes.medium,color=sheet) {
                 val compact=compactText()
                 val controls: @Composable RowScope.()->Unit = {
-                    if (b.kind=="") IconButton(onClick={editing=i}) { Icon(Icons.Default.Edit,"Изменить группу",tint=blue) }
+                    if (b.kind=="") IconButton(onClick={editing=i}) { Icon(Icons.Default.Edit,Ui.editGroup,tint=blue) }
                     val pinned=rows.takeWhile { it.kind=="heat" }.size
                     if (b.kind!="heat") Arrows(i-pinned,rows.size-pinned) { rows=rows.move(i,it+pinned) }
                 }
@@ -94,7 +95,7 @@ internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
                             modifier=Modifier.semantics { contentDescription=b.title })
                         Column(Modifier.weight(1f).clickable(enabled=b.kind=="") { editing=i }.padding(vertical=8.dp)) {
                             Text(b.title,style=MaterialTheme.typography.titleMedium,color=if (b.visible) ink else muted)
-                            if (b.kind=="heat") Small("Закреплён сверху")
+                            if (b.kind=="heat") Small(Ui.pinnedAtTheTop)
                             if (b.kind=="") Small(b.keys.mapNotNull { lookup[it]?.title }.joinToString(" · "))
                         }
                         if (!compact) controls()
@@ -103,15 +104,15 @@ internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
                 }
             }
         }
-        item { Small("Блоки i-SHIFT видны только в профиле FK2. Настройки панели не влияют на запись.") }
+        item { Small(Ui.iShiftSectionsRequireTheFk2) }
     }
 }
 
 @Composable internal fun EditorHeader(title: String, back: ()->Unit, save: ()->Unit, enabled: Boolean) {
     Row(Modifier.fillMaxWidth().heightIn(min=64.dp),verticalAlignment=Alignment.CenterVertically) {
-        IconButton(onClick=back) { Icon(Icons.Default.Close,"Отмена") }
+        IconButton(onClick=back) { Icon(Icons.Default.Close,Ui.cancel) }
         Text(title,Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=19.sp,color=ink)
-        TextButton(onClick=save,enabled=enabled) { Text("Готово") }
+        TextButton(onClick=save,enabled=enabled) { Text(Ui.done) }
     }
 }
 
@@ -124,28 +125,28 @@ internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
     val lookup = remember(catalog) { catalog.associateBy { it.field.key } }
     val groups = remember(query,catalog) { catalog.filter { it.matches(query) }.groupBy { it.section }.toSortedMap() }
     BackHandler { back() }
-    EditorHeader("Группа",back,{ apply(Block(title.trim(),keys=selected)) },title.isNotBlank() && selected.isNotEmpty())
-    OutlinedTextField(title,{ title=it.take(36) },label={ Text("Название группы") },
+    EditorHeader(Ui.group,back,{ apply(Block(title.trim(),keys=selected)) },title.isNotBlank() && selected.isNotEmpty())
+    OutlinedTextField(title,{ title=it.take(36) },label={ Text(Ui.groupName) },
         modifier=Modifier.fillMaxWidth(),singleLine=true,shape=MaterialTheme.shapes.medium)
     OutlinedTextField(query,{ query=it },leadingIcon={Icon(Icons.Default.Search,null)},
-        placeholder={ Text("Датчик или код") },trailingIcon={ if (query!="") IconButton(onClick={query=""}) {
-            Icon(Icons.Default.Close,"Очистить поиск") } },singleLine=true,
+        placeholder={ Text(Ui.sensorOrCode) },trailingIcon={ if (query!="") IconButton(onClick={query=""}) {
+            Icon(Icons.Default.Close,Ui.clearSearch) } },singleLine=true,
         modifier=Modifier.fillMaxWidth().padding(vertical=10.dp),shape=MaterialTheme.shapes.medium)
     val scroll=androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(query) { scroll.scrollToItem(0) }
     LazyColumn(state=scroll,contentPadding=PaddingValues(bottom=28.dp)) {
         if (query.isBlank()) {
-            item { Small("Выбрано  ·  ${selected.size}") }
+            item { Small(Ui.selected(selected.size)) }
             itemsIndexed(selected,key={_,k -> k}) { i,key ->
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Text(lookup[key]?.title ?: key,Modifier.weight(1f),fontSize=14.sp)
                     Arrows(i,selected.size) { selected=selected.move(i,it) }
-                    IconButton(onClick={selected=selected-key}) { Icon(Icons.Default.Close,"Убрать из группы") }
+                    IconButton(onClick={selected=selected-key}) { Icon(Icons.Default.Close,Ui.removeFromGroup) }
                 }
             }
-            if (original.title!="") item { TextButton(onClick={deleting=true}) { Text("Убрать группу",color=accent) } }
+            if (original.title!="") item { TextButton(onClick={deleting=true}) { Text(Ui.removeGroup,color=accent) } }
         }
-        if (groups.isEmpty()) item { Small("Датчиков по этому запросу нет") }
+        if (groups.isEmpty()) item { Small(Ui.noMatchingSensors) }
         for ((section,entries) in groups) {
             val open=expanded==section || query.isNotBlank()
             item {
@@ -169,8 +170,8 @@ internal fun <T> List<T>.move(i: Int, to: Int) = toMutableList().apply {
             }
         }
     }
-    if (deleting) AlertDialog(onDismissRequest={deleting=false}, title={ Text("Убрать группу с панели?") },
-        text={ Text("Записи поездок сохранятся.") },
-        confirmButton={ TextButton(onClick={apply(null)}) { Text("Убрать",color=accent) } },
-        dismissButton={ TextButton(onClick={deleting=false}) { Text("Назад") } })
+    if (deleting) AlertDialog(onDismissRequest={deleting=false}, title={ Text(Ui.removeGroupFromDashboard) },
+        text={ Text(Ui.yourTripRecordingsWillBeKept) },
+        confirmButton={ TextButton(onClick={apply(null)}) { Text(Ui.remove,color=accent) } },
+        dismissButton={ TextButton(onClick={deleting=false}) { Text(Ui.back) } })
 }

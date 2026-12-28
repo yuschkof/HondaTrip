@@ -7,12 +7,12 @@ data class FaultRead(val received: Instant, val ecu: String, val codes: List<Str
 // ISO 15765-4, service 03 only. An invalid/negative reply is never an empty list.
 internal fun storedCodes(payload: String): List<String> {
     require(payload.startsWith("43") && payload.length>=4 && payload.all { it in "0123456789ABCDEF" }) {
-        "Не получен ответ OBD-II на чтение кодов"
+        Ui.noObdIiResponseToThe
     }
     val count=payload.substring(2,4).toInt(16)
-    require(payload.length==4+4*count) { "Число кодов не совпадает с длиной ответа" }
+    require(payload.length==4+4*count) { Ui.codeCountDoesnTMatchResponse }
     return payload.drop(4).chunked(4).map {
-        require(it!="0000") { "Пустой код в ответе" }
+        require(it!="0000") { Ui.emptyFaultCodeInResponse }
         val high=it.first().digitToInt(16)
         "${"PCBU"[high shr 2]}${high and 3}${it.drop(1)}"
     }
@@ -22,7 +22,11 @@ internal data class Fault(val system: String, val code: String, val title: Strin
 internal fun faultCatalog(input: java.io.InputStream) = input.bufferedReader().useLines { lines ->
     lines.map { line ->
         val (system,code,title)=line.split('\t')
-        Fault(system,code,title)
+        Fault(when (system) {
+            "Приборы" -> Ui.instruments
+            "Климат" -> Ui.climate
+            else -> system
+        },code,title)
     }.toList()
 }
 

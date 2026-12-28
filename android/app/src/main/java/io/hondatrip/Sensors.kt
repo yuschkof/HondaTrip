@@ -29,14 +29,14 @@ import androidx.compose.ui.unit.sp
         if (!keyboardVisible()) {
             if (honda) {
                 TabRow(selectedTabIndex = if (box) 1 else 0, containerColor = paper, contentColor = blue) {
-                    listOf(if (compactText()) "Мотор" else "Двигатель", "Коробка").forEachIndexed { i, title ->
+                    listOf(if (compactText()) Ui.engineTab else Ui.engine, Ui.gearbox).forEachIndexed { i, title ->
                         Tab(selected = box == (i == 1), onClick = { box = i == 1 },
                             unselectedContentColor = muted) {
                             Text(title,Modifier.padding(vertical=14.dp),style=MaterialTheme.typography.titleMedium)
                         }
                     }
                 }
-            } else Heading("Двигатель · OBD-II")
+            } else Heading(Ui.engineObdIi)
         }
         state.SaveableStateProvider(if (!honda) "obd" else if (box) "box" else "engine") {
             SensorList(catalog, decoder, p, time, honda, honda && box)
@@ -58,12 +58,12 @@ import androidx.compose.ui.unit.sp
             (!p.active || f.key in p.values || f.group in p.failures || f.group in p.rates)
     }.groupBy { it.section }.toSortedMap()
     OutlinedTextField(value = query, onValueChange = { query = it },
-        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).semantics { contentDescription="Поиск датчика" },
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).semantics { contentDescription=Ui.findASensor },
         leadingIcon = { Icon(Icons.Default.Search, null) },
         trailingIcon = if (query.isEmpty()) null else ({
-            IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Очистить поиск") }
+            IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, Ui.clearSearch) }
         }),
-        placeholder = { Text(if (compactText()) "Поиск" else "Название или код") },
+        placeholder = { Text(if (compactText()) Ui.search else Ui.nameOrCode) },
         singleLine = true, shape = RoundedCornerShape(16.dp))
     val searching = query.isNotBlank()
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -73,16 +73,16 @@ import androidx.compose.ui.unit.sp
     LazyColumn(state = listState, modifier=Modifier.imePadding(),
         contentPadding = PaddingValues(bottom = 16.dp)) {
         if (!p.active && !searching) item {
-            Small("Для показаний подключись к машине или запусти повтор на панели.")
+            Small(Ui.connectToTheCarOrStart)
         }
         if (groups.isEmpty()) item {
             if (!p.ready && p.active && !searching) LinearProgressIndicator(Modifier.fillMaxWidth())
             Note(when {
-                searching -> "В этом разделе ничего не найдено. Проверь название или код датчика."
-                box -> "Пока нет данных от i-SHIFT."
-                else -> "Пока нет данных двигателя."
+                searching -> Ui.noMatchesInThisSectionCheck
+                box -> Ui.noIShiftDataYet
+                else -> Ui.noEngineDataYet
             })
-            if (searching) TextButton(onClick={ query="" }) { Text("Сбросить поиск") }
+            if (searching) TextButton(onClick={ query="" }) { Text(Ui.clearSearchSensors) }
         }
         groups.forEach { (section, rows) ->
             val expanded = searching || section.name in opened
@@ -94,10 +94,10 @@ import androidx.compose.ui.unit.sp
                         opened = if (expanded) opened - section.name else opened + section.name
                     }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(section.title, Modifier.weight(1f), color = blue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Small(if (p.active) "$received из ${rows.size}" else rows.size.toString())
+                        Small(if (p.active) Ui.progress(received, rows.size) else rows.size.toString())
                         if (!searching) Icon(
                             if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                            if (expanded) "Свернуть" else "Развернуть", tint = blue)
+                            if (expanded) Ui.collapse else Ui.expand, tint = blue)
                     }
                     if (errors.isNotEmpty()) Note(errors.joinToString(" · "), true)
                 }
@@ -123,7 +123,7 @@ import androidx.compose.ui.unit.sp
     val value = if (meter == null) "—" else reading + unit
     val stacked = compactText() || value.length > 14
     Column(Modifier.fillMaxWidth().background(sheet).clickable(
-        onClickLabel="Открыть карточку параметра",onClick=toggle
+        onClickLabel=Ui.viewParameterDetails,onClick=toggle
     ).padding(horizontal=14.dp).heightIn(min=56.dp),verticalArrangement=Arrangement.Center) {
         Row(Modifier.fillMaxWidth().padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -134,13 +134,13 @@ import androidx.compose.ui.unit.sp
         if (stacked) Text(value,Modifier.padding(bottom=10.dp),style=MaterialTheme.typography.titleMedium,
             color=if (stale) muted else ink)
         if (age!=null && (stale || details)) {
-            Text(if (age<1000) "Только что" else "${age/1000} с назад",
+            Text(if (age<1000) Ui.justNow else Ui.secondsAgo(age/1000),
                 Modifier.padding(bottom=8.dp),style=MaterialTheme.typography.labelMedium,color=if (stale) muted else mint)
         }
         if (details || f.group in p.failures) {
-            val rate = p.rates[f.group]?.takeUnless { it == "—" }?.let { " · $it Гц" }.orEmpty()
+            val rate = p.rate(f.group)?.let { Ui.rateSuffix(it) }.orEmpty()
             Small("${f.key} · ${f.group}$rate")
-            p.intervals[f.group]?.let { Small("Последний интервал · $it мс") }
+            p.intervals[f.group]?.let { Small(Ui.lastIntervalMs(it)) }
             p.failures[f.group]?.let { Text(it,color=accent,style=MaterialTheme.typography.bodySmall) }
             Spacer(Modifier.height(12.dp))
         }

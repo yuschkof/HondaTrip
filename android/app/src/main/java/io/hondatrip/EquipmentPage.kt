@@ -22,20 +22,20 @@ import androidx.compose.ui.unit.dp
     when {
         p.seeking -> {
             LinearProgressIndicator(Modifier.fillMaxWidth())
-            Small("Переход к выбранному моменту…")
+            Small(Ui.seeking)
             return
         }
-        p.ready && !p.honda && !p.replay -> Note("Для этих показаний выбери профиль FK2 при подключении.")
+        p.ready && !p.honda && !p.replay -> Note(Ui.selectTheFk2ProfileWhenConnecting)
         p.ready -> groups.forEach { group ->
-            p.failures[group]?.let { Note("Нет данных группы $group · $it",true) }
+            p.failures[group]?.let { Note(Ui.noDataForGroup(group, it),true) }
         }
     }
     @Composable fun reading(key: String,group: String,title: String,unit: String="",details: Boolean=true) {
         val sample=p.equipmentReading(key,group,time)
         val label=when (val raw=sample?.raw) {
             null -> "—"
-            "HIGH" -> "Высокий"
-            "LOW" -> "Низкий"
+            "HIGH" -> Ui.high
+            "LOW" -> Ui.low
             else -> {
                 val numeric=raw.toDoubleOrNull()
                 val value=if (unit=="%" && numeric!=null) numberText(kotlin.math.round(numeric*10)/10)
@@ -44,7 +44,7 @@ import androidx.compose.ui.unit.dp
             }
         }
         val stacked=compactText() || label.length>12
-        val action=if (details) Modifier.clickable(onClickLabel="Открыть параметр") { openSensor(key) }
+        val action=if (details) Modifier.clickable(onClickLabel=Ui.viewParameter) { openSensor(key) }
             else Modifier
         Row(Modifier.fillMaxWidth().then(action).heightIn(min=48.dp).padding(vertical=5.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -63,50 +63,50 @@ import androidx.compose.ui.unit.dp
         "cruise" -> {
             val mode=p.equipmentReading("TCM_CRSACT","2490",time)
             val status=when (mode?.raw) {
-                "Active" -> "Круиз активен"
-                "Inactive" -> "Круиз неактивен"
-                else -> "Нет статуса круиза"
+                "Active" -> Ui.cruiseActive
+                "Inactive" -> Ui.cruiseInactive
+                else -> Ui.cruiseStatusUnavailable
             }
-            EquipmentSummary("По данным i-SHIFT",status,mode) { openSensor("TCM_CRSACT") }
+            EquipmentSummary(Ui.fromIShift,status,mode) { openSensor("TCM_CRSACT") }
             CruiseHistoryList(p,time)
-            EquipmentTitle("Кнопки и педаль тормоза")
-            reading("FI_CRMSW","2664","Главный выключатель")
-            reading("FI_CRPL","2664","Индикатор круиза")
-            reading("FI_CRSETSW","2664","Кнопка SET")
-            reading("FI_CRRESSW","2664","Кнопка RES")
-            reading("FI_CRCANCELSW","2664","Кнопка CANCEL")
-            reading("FI_BKSW","2664","Выключатель тормоза")
-            reading("FI_BKPD","2664","Выключатель тормоза B")
+            EquipmentTitle(Ui.buttonsAndBrakePedal)
+            reading("FI_CRMSW","2664",Ui.mainSwitch)
+            reading("FI_CRPL","2664",Ui.cruiseIndicator)
+            reading("FI_CRSETSW","2664",Ui.setButton)
+            reading("FI_CRRESSW","2664",Ui.resButton)
+            reading("FI_CRCANCELSW","2664",Ui.cancelButton)
+            reading("FI_BKSW","2664",Ui.brakeSwitch)
+            reading("FI_BKPD","2664",Ui.brakeSwitchB)
         }
         "electric" -> {
             val voltage=p.equipmentReading("FI_VB","2610",time)
-            EquipmentSummary("Питание ЭБУ",voltage?.let { sensorValue(it.raw)+" В" } ?: "Нет замера",
+            EquipmentSummary(Ui.ecuSupply,voltage?.let { sensorValue(it.raw)+Ui.voltageSuffix } ?: Ui.noSample,
                 voltage) { openSensor("FI_VB") }
-            EquipmentTitle("Генератор")
-            reading("FI_ACGF","2610","Нагрузка генератора","%")
-            reading("FI_ACGC","2661","Команда генератору")
-            reading("FI_ACGL","2661","Уровень сигнала L")
-            Small("Команда задаёт режим зарядки. Напряжение на входе ЭБУ может отличаться.")
-            EquipmentTitle("Потребители")
-            reading("FI_ELOAD","2661","Нагрузка по ELD","А")
-            reading("FI_ELD","2661","Напряжение датчика ELD","В")
-            reading("FI_IEPSLD","2661","Ток электроусилителя","А",details=false)
-            reading("FI_FANC","2661","Команда вентилятора",details=false)
-            Small("Ток усилителя и команда вентилятора определены предварительно.")
+            EquipmentTitle(Ui.alternator)
+            reading("FI_ACGF","2610",Ui.alternatorLoad,"%")
+            reading("FI_ACGC","2661",Ui.alternatorCommand)
+            reading("FI_ACGL","2661",Ui.lSignalLevel)
+            Small(Ui.theCommandSetsTheChargingMode)
+            EquipmentTitle(Ui.electricalLoads)
+            reading("FI_ELOAD","2661",Ui.eldLoad,Ui.a)
+            reading("FI_ELD","2661",Ui.eldSensorVoltage,Ui.v)
+            reading("FI_IEPSLD","2661",Ui.epsCurrent,Ui.a,details=false)
+            reading("FI_FANC","2661",Ui.fanCommand,details=false)
+            Small(Ui.steeringCurrentAndFanCommandAre)
         }
         "climate" -> {
             val request=p.equipmentReading("FI_ACS","2610",time)
             val clutch=p.equipmentReading("FI_ACC","2610",time)
-            EquipmentSummary("Управление компрессором",climateStatus(request,clutch),
+            EquipmentSummary(Ui.compressorControl,climateStatus(request,clutch),
                 request?.takeIf { it.ageMs==clutch?.ageMs })
-            reading("FI_ACS","2610","Запрос кондиционера")
-            reading("FI_ACC","2610","Команда муфте")
-            Small("При переключении сигналы могут расходиться. По команде нельзя проверить вращение компрессора.")
-            EquipmentTitle("Контур охлаждения")
-            reading("FI_ACRP","2613","Давление хладагента","МПа")
-            reading("FI_ACRPS","2613","Напряжение датчика","В",details=false)
-            reading("FI_FANC","2661","Команда вентилятора",details=false)
-            Small("Давление, команда вентилятора и запрос обновляются в разное время. Сверяй возраст замеров.")
+            reading("FI_ACS","2610",Ui.aCRequest)
+            reading("FI_ACC","2610",Ui.clutchCommand)
+            Small(Ui.signalsCanDifferBrieflyDuringSwitching)
+            EquipmentTitle(Ui.coolingCircuit)
+            reading("FI_ACRP","2613",Ui.refrigerantPressure,Ui.mpa)
+            reading("FI_ACRPS","2613",Ui.sensorVoltage,Ui.v,details=false)
+            reading("FI_FANC","2661",Ui.fanCommand,details=false)
+            Small(Ui.pressureFanCommandAndRequestUpdate)
         }
     }
 }
@@ -118,14 +118,14 @@ import androidx.compose.ui.unit.dp
 
 @Composable private fun EquipmentSummary(title: String,value: String,sample: EquipmentReading?,
                                           open: (()->Unit)?=null) {
-    val action=if (open!=null) Modifier.clickable(onClickLabel="Открыть параметр",onClick=open) else Modifier
+    val action=if (open!=null) Modifier.clickable(onClickLabel=Ui.viewParameter,onClick=open) else Modifier
     Surface(shape=MaterialTheme.shapes.large,color=sheet) {
         Row(Modifier.fillMaxWidth().then(action).padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Small(title)
                 Text(value,style=MaterialTheme.typography.headlineSmall,
                     color=if (sample==null || sample.stale) muted else ink)
-                if (sample!=null) Small(if (sample.stale) "Последний замер · ${sample.ageText}" else sample.ageText)
+                if (sample!=null) Small(if (sample.stale) Ui.lastSample(sample.ageText) else sample.ageText)
             }
             if (open!=null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=muted)
         }
@@ -133,17 +133,17 @@ import androidx.compose.ui.unit.dp
 }
 
 @Composable private fun CruiseHistoryList(p: Panel,time: Long) {
-    EquipmentTitle("История отмен")
+    EquipmentTitle(Ui.cancellationHistory)
     val history=p.cruiseHistory(time)
     when {
         history==null -> Small(when {
-            p.replay -> "В этой точке записи история недоступна."
-            p.ready && p.honda -> "Пока нет данных о последних отменах."
-            else -> "ЭБУ хранит до десяти последних причин отмены."
+            p.replay -> Ui.historyUnavailableAtThisPointIn
+            p.ready && p.honda -> Ui.noRecentCancellationDataYet
+            else -> Ui.theEcuStoresUpToTen
         })
-        history.slots.all { it=="0" } -> Small("В памяти ЭБУ нет записей об отменах.")
+        history.slots.all { it=="0" } -> Small(Ui.noCancellationsStoredInTheEcu)
         else -> {
-            Small("Сверху последняя причина. Номера показывают порядок в памяти ЭБУ. Время отмены неизвестно.")
+            Small(Ui.latestReasonFirstNumbersShowThe)
             Surface(shape=MaterialTheme.shapes.large,color=sheet) {
                 Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp)) {
                     history.slots.forEachIndexed { i,raw ->
@@ -164,5 +164,5 @@ import androidx.compose.ui.unit.dp
             }
         }
     }
-    if (history!=null && history.ageMs>=4_000) Small("История получена ${history.ageMs/1000} с назад.")
+    if (history!=null && history.ageMs>=4_000) Small(Ui.historyReadSAgo(history.ageMs/1000))
 }

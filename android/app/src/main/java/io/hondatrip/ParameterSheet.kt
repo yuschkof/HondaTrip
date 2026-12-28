@@ -27,25 +27,25 @@ internal fun numberText(value: Double) = displayNumber(value.toString()).removeS
             .padding(bottom=26.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text(sensor.title,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                IconButton(onClick=close) { Icon(Icons.Default.Close,"Закрыть карточку") }
+                IconButton(onClick=close) { Icon(Icons.Default.Close,Ui.closeDetails) }
             }
             if (meter!=null) {
                 Column {
                     Text(sensorValue(meter.value)+unit,style=MaterialTheme.typography.headlineMedium,
                         color=if (age!!>=4000) muted else blue,fontWeight=FontWeight.Bold)
-                    Small((if (p.replay) "В записи" else "Измерение")+
-                        if (age<1000) " · только что" else " · ${age/1000} с назад")
+                    Small((if (p.replay) Ui.recorded else Ui.readingParameterSheet)+
+                        if (age<1000) Ui.justNowParameterSheet else Ui.sAgo(age/1000))
                 }
-            } else Small(if (p.active) "Нет показания" else "Справка без подключения")
+            } else Small(if (p.active) Ui.noReadingParameterSheet else Ui.offlineReference)
             p.failures[f.group]?.let { Note(it,true) }
             Text(help?.text ?: f.label,style=MaterialTheme.typography.bodyLarge)
             val related=when(f.key) {
-                "TCM_CLTMP" -> "P19E6 · выше 300 °C     P2787 · выше 400 °C"
-                "TCM_TPLONG","TCM_TPMEDIUM","TCM_TPSHORT" -> "P19FE · выход точки контакта за диапазон"
-                "TCM_FRCOEFGA","TCM_FRCOEF1A","TCM_FRCOEF2A","TCM_FRCOEF3A" -> "P19FF · выход коэффициента за диапазон"
+                "TCM_CLTMP" -> Ui.p19E6Above300CP2787Above
+                "TCM_TPLONG","TCM_TPMEDIUM","TCM_TPSHORT" -> Ui.p19FeContactPointOutOfRange
+                "TCM_FRCOEFGA","TCM_FRCOEF1A","TCM_FRCOEF2A","TCM_FRCOEF3A" -> Ui.p19FfCoefficientOutOfRange
                 else -> null
             }
-            if (related!=null) Small("Связанные коды по справке HDS\n$related")
+            if (related!=null) Small(Ui.relatedCodes(related))
             if (help!=null && (help.min!=null || help.max!=null))
                 ReferenceRange(help,meter?.value?.toDoubleOrNull(),unit)
             if (listOf("TCM_SFTPOSGR","TCM_SLCTPOSGR","TCM_ENDPOSGR","TCM_GTWDTG","TCM_SYNCPOS").any(f.key::startsWith))
@@ -54,11 +54,11 @@ internal fun numberText(value: Double) = displayNumber(value.toString()).removeS
             HorizontalDivider()
             Column(verticalArrangement=Arrangement.spacedBy(5.dp)) {
                 Small("${f.key}  ·  ${f.group}")
-                val rate=p.rates[f.group]?.takeUnless { it=="—" }
+                val rate=p.rate(f.group)
                 val interval=p.intervals[f.group]
-                if (rate!=null || interval!=null) Small(listOfNotNull(rate?.let { "$it Гц" },
-                    interval?.let { "Интервал $it мс" }).joinToString("  ·  "))
-                if (help!=null && help.source!="OBD-II") Small("По HDS 3.104.024 · ${help.source}")
+                if (rate!=null || interval!=null) Small(listOfNotNull(rate?.let { Ui.hzValue(it) },
+                    interval?.let { Ui.intervalMs(it) }).joinToString("  ·  "))
+                if (help!=null && help.source!="OBD-II") Small(Ui.hds3104024(help.source))
             }
         }
     }
@@ -70,12 +70,12 @@ internal fun numberText(value: Double) = displayNumber(value.toString()).removeS
     val outside=reading!=null && (lo!=null && reading<lo || hi!=null && reading>hi)
     val label=when {
         hi!=null && lo!=null -> "${numberText(lo)} – ${numberText(hi)}"
-        lo!=null -> "от ${numberText(lo)}"
-        hi!=null -> "до ${numberText(hi)}"
+        lo!=null -> Ui.from(numberText(lo))
+        hi!=null -> Ui.upTo(numberText(hi))
         else -> return
     }
     Column {
-        Text("Ориентир HDS · $label$unit",style=MaterialTheme.typography.titleMedium)
+        Text(Ui.hdsRange(label, unit),style=MaterialTheme.typography.titleMedium)
         if (lo!=null && hi!=null && hi>lo && reading!=null) {
             val color=if (outside) amber() else blue
             val track=MaterialTheme.colorScheme.surfaceVariant
@@ -88,13 +88,13 @@ internal fun numberText(value: Double) = displayNumber(value.toString()).removeS
                 drawCircle(color,7.dp.toPx(),Offset(x*width,center.y))
             }
         }
-        if (outside) Text("Последний замер за пределами ориентира",color=amber())
+        if (outside) Text(Ui.latestReadingOutsideTheReferenceRange,color=amber())
     }
 }
 
 @Composable private fun GearDiagram(selected: String) {
     Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.fillMaxWidth()) {
-        Small("Схема рядов · передача $selected")
+        Small(Ui.shiftPatternGear(selected))
         listOf(listOf("1","3","5",""),listOf("2","4","6","R")).forEachIndexed { i,row ->
             if (i==1) {
                 val stroke=muted

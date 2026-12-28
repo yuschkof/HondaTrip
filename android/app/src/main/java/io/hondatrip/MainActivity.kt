@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
+import androidx.activity.viewModels
 import androidx.activity.compose.BackHandler
 import androidx.core.net.toUri
 import androidx.core.content.edit
@@ -46,9 +47,10 @@ import kotlinx.coroutines.*
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+    private val updates by viewModels<Updates>()
     private val prefs by lazy { getSharedPreferences("display",MODE_PRIVATE) }
     private val dir by lazy { File(filesDir,"trips").apply { mkdirs() } }
-    private val decoder by lazy { Decoder(assets.open("catalog.tsv")) }
+    private val decoder by lazy { Decoder(assets.open("catalog.tsv"),if (english) assets.open("help-en.tsv") else null) }
     private var devices by mutableStateOf<List<BluetoothDevice>>(emptyList())
     private var warning by mutableStateOf("")
     private var denied by mutableStateOf(false)
@@ -66,8 +68,8 @@ class MainActivity : ComponentActivity() {
             var dynamic by remember { mutableStateOf(prefs.getBoolean("dynamic",false)) }
             var appearance by rememberSaveable { mutableStateOf(false) }
             TripTheme(mode,dynamic) {
-                App { appearance=true }
-                if (appearance) Appearance(mode,dynamic,{ m,d ->
+                App(mode) { appearance=true }
+                if (appearance) Appearance(mode,dynamic,languageOverride(),::selectLanguage,{ m,d ->
                     mode=m
                     dynamic=d
                     prefs.edit { putString("mode",m.name); putBoolean("dynamic",d) }
@@ -89,7 +91,7 @@ class MainActivity : ComponentActivity() {
     private fun refreshDevices() {
         if (!hasBt) {
             denied=true
-            warning="Разреши доступ к устройствам поблизости, чтобы выбрать ELM327."
+            warning=Ui.allowNearbyDevicesToSelectAn
             return
         }
         denied=false
@@ -97,15 +99,15 @@ class MainActivity : ComponentActivity() {
         devices=if (bt?.isEnabled==true) bt.bondedDevices.filter { it.type!=BluetoothDevice.DEVICE_TYPE_LE }
             .sortedByDescending { it.name.orEmpty().contains(Regex("OBD|ELM",RegexOption.IGNORE_CASE)) } else emptyList()
         warning=when {
-            bt==null -> "Устройство не поддерживает Bluetooth Classic"
-            !bt.isEnabled -> "Включи Bluetooth в настройках"
-            devices.isEmpty() -> "Сначала создай пару с ELM327 в настройках Bluetooth"
+            bt==null -> Ui.thisDeviceDoesnTSupportBluetooth
+            !bt.isEnabled -> Ui.turnOnBluetoothInSettings
+            devices.isEmpty() -> Ui.pairYourElm327InBluetoothSettings
             else -> ""
         }
     }
 
     @Composable
-    private fun App(appearance: () -> Unit) {
+    private fun App(mode: Mode,appearance: () -> Unit) {
         val catalog=remember { sensorCatalog(decoder.fields) }
         val lookup=remember { catalog.associateBy { it.field.key } }
         var layout by remember { mutableStateOf(readLayout(prefs.getString("layout",null))) }
@@ -113,7 +115,6 @@ class MainActivity : ComponentActivity() {
         val library=remember { TripLibrary(this) }
         var editor by rememberSaveable { mutableStateOf(false) }
         var paceDialog by rememberSaveable { mutableStateOf(false) }
-        var menu by remember { mutableStateOf(false) }
         var pace by remember { mutableStateOf(Pace.valueOf(prefs.getString("pace",null) ?: Pace.NORMAL.name)) }
         var priority by remember { mutableStateOf(Priority.from(prefs.getString("priority",null))) }
         var p by remember { mutableStateOf(TripService.panel) }
@@ -146,9 +147,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     refresh++
-                    val summary = "Добавлено: ${results.count { it == true }} · Уже есть: ${results.count { it == false }}" +
-                        " · Ошибок: ${results.count { it == null }}"
-                    importResult = summary + if (results.any { it == null }) "\nПроверь формат CSV и свободное место. Повтори импорт нужных файлов." else ""
+                    val summary = Ui.importSummary(results.count { it == true }, results.count { it == false }) +
+                        Ui.errorCount(results.count { it == null })
+                    importResult = summary + if (results.any { it == null }) Ui.ncheckTheCsvFormatAndFree else ""
                 } finally {
                     importing = false
                 }
@@ -164,7 +165,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                Toast.makeText(this@MainActivity,if (result.isSuccess) "CSV сохранён" else "Ошибка экспорта",Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity,if (result.isSuccess) Ui.csvSaved else Ui.exportFailed,Toast.LENGTH_LONG).show()
             }
         }
         LaunchedEffect(Unit) {
@@ -218,15 +219,17 @@ class MainActivity : ComponentActivity() {
         }
         BackHandler(page!=0) { page=0 }
         val short=LocalConfiguration.current.screenHeightDp<480
-        val iconsOnly=short || LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 305f
-        val destinations=listOf("Панель","Датчики","Поездки","Анализ")
+        val iconsOnly=short || LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 365f
+        val destinations=listOf(Ui.dashTab,Ui.sensorsTab,Ui.tripsTab,Ui.analysisTab,Ui.settings)
         val searching=(page==1 || page==3) && keyboardVisible()
-        val civic=instruments && page==0 && p.ready && p.honda && !short && !iconsOnly &&
-            layout.filter { it.visible && it.kind!="heat" }.map { it.kind } in listOf(
-                listOf("clutch"),listOf("clutch","engine"),listOf("clutch","misfires"),listOf("clutch","engine","misfires"))
+        val civic=instruments && page==0 && p.active && p.ready && p.honda && !p.testing
+        fun switchPanel(enabled: Boolean) {
+            instruments=enabled
+            prefs.edit { putBoolean("instruments",enabled) }
+        }
         Scaffold(containerColor=paper, bottomBar={
             if (!searching) Column(Modifier.background(sheet).navigationBarsPadding()) {
-                if (p.active && p.ready) {
+                if (p.active && p.ready && (page!=4 || p.recording)) {
                     if (p.replay) Playback(p)
                     if (!p.replay || p.recording) RecordBar(p)
                 }
@@ -235,7 +238,7 @@ class MainActivity : ComponentActivity() {
                     modifier=if (short) Modifier.height(52.dp) else Modifier) {
                     destinations.forEachIndexed { i,s ->
                         NavigationBarItem(selected=page==i,onClick={ page=i },
-                            icon={ Icon(painterResource(listOf(R.drawable.gauge,R.drawable.signal,R.drawable.journeys,R.drawable.diagnostic)[i]),
+                            icon={ Icon(painterResource(listOf(R.drawable.gauge,R.drawable.signal,R.drawable.journeys,R.drawable.diagnostic,R.drawable.settings)[i]),
                                 if (iconsOnly) s else null) },
                             label=if (iconsOnly) null else ({ Text(s) }))
                     }
@@ -248,56 +251,42 @@ class MainActivity : ComponentActivity() {
                     .padding(horizontal=if (civic) 16.dp else 0.dp).heightIn(min=if (short) 48.dp else 60.dp),verticalAlignment=Alignment.CenterVertically) {
                     if (civic && p.replay && !p.recording) {
                         IconButton(onClick={TripService.instance?.disconnect();page=if (p.source.endsWith(".csv")) 2 else 0}) {
-                            Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack,"Завершить повтор")
+                            Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack,Ui.endReplay)
                         }
                     } else if (instruments) Icon(painterResource(R.drawable.civic_mark),null,Modifier.size(34.dp),tint=ink)
                     else Image(painterResource(R.drawable.trip),null,Modifier.size(32.dp).clip(MaterialTheme.shapes.small))
-                    Text(if (iconsOnly) destinations[page] else if (civic && p.replay) "Повтор поездки" else "H-Shift",
+                    Text(if (iconsOnly && page!=4) destinations[page] else if (civic && p.replay) Ui.tripReplayMainActivity else "H-Shift",
                         Modifier.padding(start=8.dp).weight(1f),style=if (iconsOnly) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,color=ink)
-                    if (civic && !p.replay && !iconsOnly && p.recording) Small("Civic FK2  ")
+                    if (civic && !p.replay && !iconsOnly) Small("Civic FK2  ")
                     if (p.active && !p.recording) {
-                        val end=if (p.replay) "Завершить" else if (p.ready) "Отключить" else "Отмена"
+                        val end=if (p.replay) Ui.end else if (p.ready) Ui.disconnect else Ui.cancel
                         val disconnect={ TripService.instance?.disconnect(); page=0 }
                         if (civic && p.replay) Unit
                         else if (compactText()) IconButton(onClick=disconnect) { Icon(Icons.Default.Close,end) }
                         else TextButton(onClick=disconnect) { Text(end) }
                     } else if (p.recording) {
-                        Box(Modifier.size(9.dp).background( accent,CircleShape).semantics { contentDescription="Идёт запись" })
+                        Box(Modifier.size(9.dp).background( accent,CircleShape).semantics { contentDescription=Ui.recordingMainActivity })
                         Text(replayClock(p.seconds*1000),Modifier.padding(start=7.dp),style=MaterialTheme.typography.labelLarge)
                     }
-                    Box {
-                        IconButton(onClick={ menu=true }) { Icon(Icons.Default.MoreVert,"Настройки",tint=ink) }
-                        DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
-                            DropdownMenuItem(text={Text(if (instruments) "Подробная панель" else "Панель Civic")},onClick={
-                                menu=false
-                                instruments=!instruments
-                                prefs.edit { putBoolean("instruments",instruments) }
-                            })
-                            DropdownMenuItem(text={ Text("Моя панель") },leadingIcon={Icon(Icons.Default.Edit,null)},
-                                onClick={menu=false; editor=true})
-                            DropdownMenuItem(text={ Text("Скорость опроса") },leadingIcon={Icon(Icons.Default.Refresh,null)},
-                                onClick={menu=false; paceDialog=true})
-                            DropdownMenuItem(text={ Text("Оформление") },leadingIcon={Icon(Icons.Default.Star,null)},
-                                onClick={menu=false; appearance()})
-                        }
-                    }
                 }
-                if (recoveryError) Note("Не удалось восстановить CSV. Проверь свободное место и перезапусти приложение.",true)
+                if (recoveryError) Note(Ui.couldnTRecoverTheCsvCheck,true)
                 if (!recovered || importing) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Small(if (importing) "Импорт CSV…" else "Восстановление записей…")
+                    Small(if (importing) Ui.importingCsv else Ui.recoveringTrips)
                 }
                 if (p.seeking) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Small("Переход к ${replayClock(p.elapsedMs)}…")
+                    Small(Ui.seekingTo(replayClock(p.elapsedMs)))
                 } else pages.SaveableStateProvider(page) {
                     when(page) {
                         0 -> if (civic) CivicPanel(p,time,layout,lookup) { editor=true }
                             else if (p.active) Dashboard(p,time,layout,lookup) { editor=true }
-                            else Setup(p,recovered && !importing,pace,priority,{paceDialog=true}) {
+                            else Setup(p,instruments,::switchPanel,recovered && !importing,pace,priority,{paceDialog=true}) {
                                 source,address,profile,probe,test,passive -> start(source,address,profile,probe,test,passive)
                             }
                         1 -> Sensors(decoder,p,time,honda)
+                        4 -> SettingsPage(instruments,::switchPanel,mode,languageOverride(),pace,priority,honda,
+                            {editor=true},{paceDialog=true},appearance,updates)
                         3 -> AnalysisPage(decoder,p,time,lookup) { page=0 }
                         2 -> Trips(files,p.active,library,decoder,{ file,ms -> start(file.name,resumeAt=ms) },{ save=it.name; export.launch(save) },
                             importing,importResult) { importTrips.launch(arrayOf("*/*")) }
@@ -309,20 +298,20 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("MissingPermission")
     @Composable
-    private fun Setup(p: Panel, enabled: Boolean, pace: Pace, priority: Priority, settings: ()->Unit,
+    private fun Setup(p: Panel, instruments: Boolean, selectPanel: (Boolean)->Unit, enabled: Boolean, pace: Pace, priority: Priority, settings: ()->Unit,
                       start: (String,String,Boolean,Boolean,Boolean,Boolean)->Unit) {
         var menu by remember { mutableStateOf(false) }
         var test by remember { mutableStateOf<String?>(null) }
         val device=devices.find { it.address==address } ?: devices.firstOrNull()
         if (test!=null && device!=null) {
             val passive=test=="can"
-            AlertDialog(onDismissRequest={test=null},title={Text(if (passive) "Слушать CAN?" else "Проверить скорость?")},
-                text={Text(if (passive) "Только на стоянке. Два прохода до 4 секунд. Адаптер должен поддерживать тихий режим. Содержимое кадров не сохраняется."
-                    else "На стоянке с включённым зажиганием. Замер займёт минуту после подключения. Выбран режим «${pace.title}»." )},
+            AlertDialog(onDismissRequest={test=null},title={Text(if (passive) Ui.monitorCan else Ui.testPollingSpeed)},
+                text={Text(if (passive) Ui.onlyWhileParkedTwoPassesOf
+                    else Ui.parkWithTheIgnitionOnThe(pace.title) )},
                 confirmButton={TextButton(enabled=enabled,onClick={
                     test=null
                     start("",device.address,honda,false,!passive,passive)
-                }) { Text("Начать") }},dismissButton={TextButton(onClick={test=null}) { Text("Отмена") }})
+                }) { Text(Ui.start) }},dismissButton={TextButton(onClick={test=null}) { Text(Ui.cancel) }})
         }
         val permission=rememberLauncherForActivityResult(RequestPermission()) { refreshDevices(); menu=devices.isNotEmpty() }
         fun choose() {
@@ -333,15 +322,27 @@ class MainActivity : ComponentActivity() {
         }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top=8.dp,bottom=24.dp),
             verticalArrangement=Arrangement.spacedBy(16.dp)) {
-            if (p.status!="" || p.error!="") Note(listOf(p.status,p.error).filter { it!="" }.joinToString(" · "),p.error!="")
+            if (p.displayStatus.isNotEmpty() || p.error.isNotEmpty())
+                Note(listOf(p.displayStatus,p.error).filter { it.isNotEmpty() }.joinToString(" · "),p.error.isNotEmpty())
             if (p.results.isNotEmpty()) TestResults(p)
             Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                Text("Подключение",style=MaterialTheme.typography.headlineSmall,modifier=Modifier.padding(bottom=8.dp).semantics { heading() })
+                Text(Ui.connection,style=MaterialTheme.typography.headlineSmall,modifier=Modifier.padding(bottom=8.dp).semantics { heading() })
                 VehicleProfile(honda) { honda=it }
+                if (honda) {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        Text(if (instruments) Ui.civicDashboard else Ui.detailedDashboard,
+                            Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                        TextButton(enabled=enabled,onClick={ start("shift.tsv","",true,false,false,false) }) {
+                            Icon(Icons.Default.PlayArrow,null)
+                            Text(Ui.preview)
+                        }
+                    }
+                    PanelStyle(instruments,selectPanel)
+                }
                 Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(role=Role.Button,onClick=settings),
                     verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Скорость опроса",style=MaterialTheme.typography.titleMedium)
+                        Text(Ui.pollingSpeed,style=MaterialTheme.typography.titleMedium)
                         Small(if (honda) "${pace.title} · ${priority.title}" else pace.title)
                     }
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=blue)
@@ -349,7 +350,7 @@ class MainActivity : ComponentActivity() {
                 HorizontalDivider(Modifier.padding(vertical=4.dp))
                 Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     Text("ELM327 · Bluetooth Classic",style=MaterialTheme.typography.titleMedium)
-                    Small("Перед подключением закрой Car Scanner.")
+                    Small(Ui.closeCarScannerBeforeConnecting)
                 }
                 if (warning.isNotEmpty()) Note(warning,denied)
                 Box {
@@ -366,9 +367,9 @@ class MainActivity : ComponentActivity() {
                             Icon(painterResource(R.drawable.bluetooth),null)
                             Spacer(Modifier.width(8.dp))
                             Text(when {
-                                denied -> "Разрешить доступ"
-                                warning.isNotEmpty() -> "Настройки Bluetooth"
-                                else -> "Выбрать адаптер"
+                                denied -> Ui.allowAccess
+                                warning.isNotEmpty() -> Ui.bluetoothSettings
+                                else -> Ui.chooseAdapter
                             })
                         }
                     } else OutlinedButton(onClick={ choose() },modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),
@@ -385,28 +386,28 @@ class MainActivity : ComponentActivity() {
                 if (device!=null) {
                     Button(onClick={ start("",device.address,honda,false,false,false) },enabled=enabled,
                         shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) {
-                        Text("Подключиться")
+                        Text(Ui.connectMainActivity)
                     }
                     TextButton(onClick={ start("",device.address,honda,true,false,false) },enabled=enabled,
-                        modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Проверить связь на стоянке") }
+                        modifier=Modifier.align(Alignment.CenterHorizontally)) { Text(Ui.checkConnectionWhileParked) }
                     OutlinedButton(onClick={test="speed"},enabled=enabled,modifier=Modifier.fillMaxWidth()) {
-                        Text("Замер скорости · 60 с")
+                        Text(Ui.speedTest60S)
                     }
                     if (TripService.checkedAdapter?.first==device.address)
                         OutlinedButton(onClick={test="can"},enabled=enabled,modifier=Modifier.fillMaxWidth()) {
-                            Text("Проверить пассивный CAN")
+                            Text(Ui.testPassiveCan)
                         }
                 }
             }
             Column(Modifier.padding(top=12.dp)) {
-                Heading("Без адаптера")
+                Heading(Ui.withoutAnAdapter)
                 Spacer(Modifier.height(4.dp))
-                Small("Встроенные записи с Civic FK2")
+                Small(Ui.sampleTripsFromACivicFk2)
                 Spacer(Modifier.height(12.dp))
                 Column(Modifier.fillMaxWidth().background(sheet,MaterialTheme.shapes.large).clip(MaterialTheme.shapes.large)
                     .padding(horizontal=16.dp)) {
-                    listOf("Стоянка" to "parking.tsv","Манёвры D/R" to "shift.tsv").forEachIndexed { i,(title,file) ->
-                        Row(Modifier.fillMaxWidth().clickable(enabled=enabled,role=Role.Button,onClickLabel="Воспроизвести") {
+                    listOf(Ui.parked to "parking.tsv",Ui.dRManoeuvres to "shift.tsv").forEachIndexed { i,(title,file) ->
+                        Row(Modifier.fillMaxWidth().clickable(enabled=enabled,role=Role.Button,onClickLabel=Ui.play) {
                             start(file,"",true,false,false,false)
                         }.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
                             Box(Modifier.size(44.dp).background(tint,CircleShape),contentAlignment=Alignment.Center) {
@@ -414,7 +415,7 @@ class MainActivity : ComponentActivity() {
                             }
                             Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
                                 Text(title,style=MaterialTheme.typography.titleMedium,color=ink)
-                                Small(if (i==0) "Сцепление и питание TCM" else "Три смены направления")
+                                Small(if (i==0) Ui.clutchAndTcmVoltage else Ui.threeDirectionChanges)
                             }
                             Small(if (i==0) "0:24" else "1:34")
                         }
@@ -422,7 +423,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            Small("Управляй записью только на стоянке.")
+            Small(Ui.onlyOperateRecordingControlsWhileParked)
         }
     }
 }
@@ -430,7 +431,7 @@ class MainActivity : ComponentActivity() {
 @Composable private fun VehicleProfile(honda: Boolean, select: (Boolean)->Unit) {
     val labels=listOf("Honda FK2","OBD-II")
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Text("Профиль автомобиля",style=MaterialTheme.typography.titleMedium)
+        Text(Ui.vehicleProfile,style=MaterialTheme.typography.titleMedium)
         if (compactText()) {
             Column(Modifier.selectableGroup()) {
                 labels.forEachIndexed { i,title ->
@@ -449,7 +450,7 @@ class MainActivity : ComponentActivity() {
                     modifier=Modifier.heightIn(min=48.dp)) { Text(title) }
             }
         }
-        Small(if (honda) "Civic 5D 2007 · двигатель и i-SHIFT" else "Стандартные параметры двигателя")
+        Small(if (honda) Ui.value2007Civic5DEngineAndI else Ui.standardEngineParameters)
     }
 }
 
@@ -487,8 +488,8 @@ class MainActivity : ComponentActivity() {
     LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=16.dp)) {
         item {
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween) {
-                Text("Поездки",Modifier.align(Alignment.CenterVertically),style=MaterialTheme.typography.headlineSmall)
-                TextButton(onClick=load,enabled=!active && !importing && files!=null) { Text("Импорт CSV") }
+                Text(Ui.tripsTab,Modifier.align(Alignment.CenterVertically),style=MaterialTheme.typography.headlineSmall)
+                TextButton(onClick=load,enabled=!active && !importing && files!=null) { Text(Ui.importCsv) }
             }
         }
         item {
@@ -496,7 +497,7 @@ class MainActivity : ComponentActivity() {
                 listOf(0,3,1,2).forEach { i ->
                     Column(Modifier.clickable {tab=i}) {
                         Box(Modifier.heightIn(min=46.dp).padding(horizontal=4.dp),contentAlignment=Alignment.Center) {
-                            Text(listOf("Записи","Фрагменты","ELM","Избранное")[i],color=if (tab==i) blue else muted,
+                            Text(listOf(Ui.trips,Ui.clips,"ELM",Ui.favourites)[i],color=if (tab==i) blue else muted,
                                 style=MaterialTheme.typography.labelLarge)
                         }
                         if (tab==i) Box(Modifier.width(40.dp).height(3.dp).background(blue))
@@ -505,19 +506,19 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (result.isNotEmpty()) item { Note(result,'\n' in result) }
-        if (files==null) item { Small("Загрузка записей…") }
+        if (files==null) item { Small(Ui.loadingTrips) }
         else if (filtered.isEmpty() && !importing) item {
             Column(Modifier.padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Heading(listOf("Поездок пока нет","Нет записей повтора","Нет журналов ELM","Нет избранных поездок")[tab])
+                Heading(listOf(Ui.noTripsYet,Ui.noReplayClips,Ui.noElmLogs,Ui.noFavouriteTrips)[tab])
                 Small(when(tab) {
-                    0 -> "Подключи адаптер и нажми «Записать» на панели или импортируй CSV с телефона."
-                    1 -> "Открой меню плеера и выбери «Записать фрагмент». После остановки он появится здесь."
-                    3 -> "Открой меню записи и выбери «В избранное»."
-                    else -> "Проверь связь с адаптером на стоянке. Здесь появится журнал обмена с ELM327."
+                    0 -> Ui.connectAnAdapterAndTapRecord
+                    1 -> Ui.selectRecordClipInThePlayer
+                    3 -> Ui.openATripSMenuAnd
+                    else -> Ui.runAConnectionCheckWhileParked
                 })
             }
         }
-        if (active) item { Small("Для просмотра и импорта заверши текущий сеанс.") }
+        if (active) item { Small(Ui.endTheCurrentSessionToPlay) }
         items(filtered,key={it.name}) { f ->
             JourneyRow(f,decoder,library,tab==2,filtered.first()==f,!active && !importing,
                 f.name in favoriteNames,{ library.favorite(f.name,f.name !in favoriteNames); stars++ },

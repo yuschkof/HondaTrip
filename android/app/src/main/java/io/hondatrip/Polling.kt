@@ -95,7 +95,7 @@ class Polling(
         val ecu=checkNotNull(obdId)
         engine?.let(::select)
         session.process(ecu,publishVehicle) { query ->
-            if (!active()) throw IOException("Сеанс завершён")
+            if (!active()) throw IOException(Ui.sessionEnded)
             check(allowed(query,honda,decoder,inspection=true))
             val start=clock()
             val raw=wire.command(query,3000L)
@@ -105,24 +105,24 @@ class Polling(
     }
 
     fun run(probeOnly: Boolean, onReady: () -> Unit = {}, active: () -> Boolean) {
-        progress("Настройка ELM327")
+        progress(Ui.settingUpElm327)
         listOf("ATZ","ATE0","ATL0","ATS0","ATH1","ATCAF1","ATCFC1","ATSP0").forEach { at(it) }
-        progress("Проверка OBD-II • обороты")
+        progress(Ui.checkingObdIiEngineSpeed)
         val rpm = read("010C")
         obdId = rpm.rx.takeIf { rpm.status=="OK" }
         val mask = read("0100")
         val source = listOf(rpm,mask).firstOrNull { it.status=="OK" }
-            ?: error("Нет OBD по CAN • проверь зажигание и ELM")
+            ?: error(Ui.noObdOverCanCheckIgnition)
         obdId = source.rx
         protocol = at("ATDPN").removePrefix("A")
-        require(protocol in listOf("6","7","8","9")) { "Нужен ISO 15765 CAN • ELM $protocol" }
+        require(protocol in listOf("6","7","8","9")) { Ui.iso15765CanRequiredElm(protocol) }
         val extended = protocol=="7" || protocol=="9"
-        require(extended == (source.rx.length==8)) { "Не совпадает тип CAN" }
-        val bus = "CAN "+(if (extended) "29" else "11")+" бит · "+(if (protocol in listOf("6","7")) "500" else "250")+" кбит/с"
+        require(extended == (source.rx.length==8)) { Ui.canTypeMismatch }
+        val bus = "CAN "+(if (extended) "29" else "11")+Ui.canBits+(if (protocol in listOf("6","7")) "500" else "250")+Ui.kbitSuffix
         progress(bus)
         // Keep functional OBD polling on basic adapters. Pin its ECU when switching Honda headers.
         if (!probeOnly && vehicle!=null) {
-            progress("Определение автомобиля")
+            progress(Ui.identifyingVehicle)
             readVehicle(vehicle,active)
         }
         val identity=vehicle?.snapshot()?.identity
@@ -137,12 +137,12 @@ class Polling(
             val second = if ("010C" in pids) read("010C").data?.values?.get("ECM_rpm")?.toDouble() else null
             for (id in listOf("24D0","2480","2490","2610","2663")) {
                 if (!active()) return
-                progress("Проверка FK2 • $id")
+                progress(Ui.checkingFk2(id))
                 val result = try {
                     read("22$id") { decoded ->
                         val v = decoded.values
                         require(rpmMatches(before,second,(v["TCM_NEW"] ?: v["FI_NE"])?.toDouble())) {
-                            "Обороты расходятся с OBD"
+                            Ui.engineSpeedDiffersFromObd
                         }
                     }
                 } catch (e: IllegalArgumentException) {
@@ -159,7 +159,7 @@ class Polling(
             }
         }
         if (probeOnly) {
-            progress("Проверка завершена • $bus")
+            progress(Ui.checkComplete(bus))
             return
         }
         val queries = pids.toMutableList()
@@ -173,7 +173,7 @@ class Polling(
             Rotation(fast,slow)
         }
         onReady()
-        val mode=if (hondaActive) priority.title else "Только OBD"
+        val mode=if (hondaActive) priority.title else Ui.obdOnly
         progress("$mode · ${pace.title} · $bus")
         var consecutive = 0
         while (active()) {
@@ -183,7 +183,7 @@ class Polling(
                 if (hondaActive && updated?.maskedVin!=null && updated.model==null) {
                     disabled += decoder.dids.keys.map { "22$it" }
                     hondaActive=false
-                    progress("Только OBD · VIN не соответствует FK2")
+                    progress(Ui.obdOnlyVinDoesnTMatch)
                 }
                 continue
             }
@@ -192,7 +192,7 @@ class Polling(
                 Thread.sleep(cadence.pace.delay(fault.end-fault.start))
                 continue
             }
-            val q = rotation.next(disabled) ?: error("Нет поддерживаемых групп")
+            val q = rotation.next(disabled) ?: error(Ui.noSupportedGroups)
             val result = read(q)
             if (result.data!=null) {
                 consecutive=0
@@ -201,10 +201,10 @@ class Polling(
                 val n = (failures[q] ?: 0)+1
                 failures[q]=n
                 if (n>=2 || result.payload.startsWith("7F") || result.status.contains("Маска")) disabled+=q
-                if (++consecutive>=12) error("Нет ответов • проверь адаптер и зажигание")
+                if (++consecutive>=12) error(Ui.noResponseCheckAdapterAndIgnition)
             }
             if (cadence.observe(result.data != null))
-                progress("Бережный • автоматическое замедление после ошибок")
+                progress(Ui.gentleAutomaticallySlowedAfterErrors)
             Thread.sleep(cadence.pace.delay(result.end-result.start))
         }
     }

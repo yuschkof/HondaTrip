@@ -40,8 +40,10 @@ private val shapes = Shapes(
     small=RoundedCornerShape(10.dp), medium=RoundedCornerShape(14.dp), large=RoundedCornerShape(20.dp)
 )
 
-internal enum class Mode(val title: String) {
-    SYSTEM("Как на устройстве"), LIGHT("Светлая"), DARK("Тёмная")
+internal enum class Mode(private val titleText: () -> String) {
+    SYSTEM({ Ui.systemDefault }), LIGHT({ Ui.light }), DARK({ Ui.dark });
+
+    val title get() = titleText()
 }
 
 @Composable internal fun TripTheme(mode: Mode, dynamic: Boolean, content: @Composable () -> Unit) {
@@ -75,9 +77,19 @@ internal enum class Mode(val title: String) {
     MaterialTheme(colorScheme=colors,typography=typography,shapes=shapes,content=content)
 }
 
-@Composable internal fun Appearance(mode: Mode, dynamic: Boolean, change: (Mode,Boolean)->Unit, close: ()->Unit) {
-    AlertDialog(onDismissRequest=close, title={ Text("Оформление") }, text={
+@Composable internal fun Appearance(mode: Mode, dynamic: Boolean, language: String, select: (String)->Unit, change: (Mode,Boolean)->Unit, close: ()->Unit) {
+    AlertDialog(onDismissRequest=close, title={ Text(Ui.appearance) }, text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text(Ui.language, color=blue, style=MaterialTheme.typography.titleSmall)
+            listOf("" to Ui.systemDefault, "ru" to "Русский", "en" to "English").forEach { (tag,label) ->
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).selectable(language==tag, role=Role.RadioButton,
+                    onClick={ select(tag) }),verticalAlignment=Alignment.CenterVertically) {
+                    RadioButton(language==tag,onClick=null)
+                    Text(label,Modifier.padding(start=14.dp))
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical=10.dp))
+            Text(Ui.theme, color=blue, style=MaterialTheme.typography.titleSmall)
             Mode.entries.forEach { option ->
                 Row(Modifier.fillMaxWidth().heightIn(min=52.dp).selectable(mode==option,role=Role.RadioButton,
                     onClick={ change(option,dynamic) }),verticalAlignment=Alignment.CenterVertically) {
@@ -88,10 +100,10 @@ internal enum class Mode(val title: String) {
             if (Build.VERSION.SDK_INT>=31) {
                 HorizontalDivider(Modifier.padding(vertical=10.dp))
                 Row(verticalAlignment=Alignment.CenterVertically) {
-                    Text("Цвета устройства",Modifier.weight(1f))
+                    Text(Ui.deviceColours,Modifier.weight(1f))
                     Switch(dynamic,{ change(mode,it) })
                 }
             }
         }
-    }, confirmButton={ TextButton(onClick=close) { Text("Готово") } })
+    }, confirmButton={ TextButton(onClick=close) { Text(Ui.done) } })
 }

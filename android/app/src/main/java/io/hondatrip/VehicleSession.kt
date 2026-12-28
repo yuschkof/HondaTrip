@@ -3,8 +3,10 @@ package io.hondatrip
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicReference
 
-enum class VehicleTask(val title: String) {
-    IDENTITY("Чтение VIN"), INSPECTION("Проверка OBD-II"), FREEZE("Чтение стоп-кадра")
+enum class VehicleTask(private val titleText: () -> String) {
+    IDENTITY({ Ui.readingVinVehicleSession }), INSPECTION({ Ui.obdIiCheck }), FREEZE({ Ui.readingFreezeFrame });
+
+    val title get() = titleText()
 }
 
 data class VehicleState(

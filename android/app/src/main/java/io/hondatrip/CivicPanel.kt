@@ -2,8 +2,6 @@ package io.hondatrip
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -16,6 +14,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.*
 
 @Composable internal fun TraceLine(points: List<Point>,modifier: Modifier,
@@ -59,26 +59,35 @@ import kotlin.math.*
             value.length==4 -> 34
             else -> 42
         }
-        Text(value,style=MaterialTheme.typography.displayMedium.copy(fontSize=size.sp,
-            lineHeight=(size+5).sp,letterSpacing=(-1).sp,fontFeatureSettings="tnum",fontWeight=FontWeight.Bold),
+        val scaled=size / LocalDensity.current.fontScale.coerceAtLeast(1f).let { kotlin.math.sqrt(it) }
+        Text(value,style=MaterialTheme.typography.displayMedium.copy(fontSize=scaled.sp,
+            lineHeight=(scaled+5).sp,letterSpacing=(-1).sp,fontFeatureSettings="tnum",fontWeight=FontWeight.Bold),
             color=if (value=="—") muted else if (primary) blue else ink)
         if (unit.isNotBlank()) Small(unit)
     }
 }
 
-@Composable private fun CivicHeader(p: Panel,t: Long,open: ()->Unit) {
+@Composable private fun CivicHeader(p: Panel,t: Long,expanded: Boolean,open: ()->Unit) {
     val actual=gear(p.value(t,"actual_code")) ?: "—"
     val request=gear(p.value(t,"request_code"))
     val slip=if (actual=="N") "—" else p.value(t,"TCM_ECLAMT")
     val temp=p.value(t,"TCM_CLTMP")
     val trend=clutchTrend(p.plots["TCM_CLTMP"].orEmpty(),t)
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)
-        .clickable(role=Role.Button,onClickLabel="Показать привод сцепления",onClick=open)
+        .disclosure(expanded,open)
         .padding(horizontal=20.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Readout("Передача",actual,"",Modifier.weight(.85f),true)
-            Readout("Скольжение",slip,"об/мин",Modifier.weight(1.2f))
-            Readout("Сцепление",temp,"°C",Modifier.weight(1f))
+        if (compactText()) {
+            Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                Readout(Ui.gear,actual,"",Modifier.weight(.9f),true)
+                Column(Modifier.weight(1.4f)) {
+                    Readout(Ui.slip,slip,Ui.rpm,Modifier.fillMaxWidth())
+                    Readout(Ui.clutch,temp,"°C",Modifier.fillMaxWidth())
+                }
+            }
+        } else Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Readout(Ui.gear,actual,"",Modifier.weight(.85f),true)
+            Readout(Ui.slip,slip,Ui.rpm,Modifier.weight(1.2f))
+            Readout(Ui.clutch,temp,"°C",Modifier.weight(1f))
         }
         HorizontalDivider()
         Row(Modifier.fillMaxWidth().heightIn(min=68.dp).padding(vertical=8.dp),
@@ -87,26 +96,34 @@ import kotlin.math.*
                 TraceLine(trend.points,Modifier.weight(1f).height(32.dp).padding(4.dp))
                 Column(Modifier.weight(1.35f)) {
                     val delta=if (trend.change>0) "+${trend.change}" else trend.change.toString()
-                    Text("$delta °C за ${(trend.duration+500)/1000} с",style=MaterialTheme.typography.titleMedium,
+                    Text(Ui.temperatureChange(delta, (trend.duration+500)/1000),style=MaterialTheme.typography.titleMedium,
                         color=if (trend.risingFast) amber() else ink)
-                    Small(if (request!=null && request!=actual) "Запрос передачи · $request" else "Нагрев сцепления")
+                    Small(if (request!=null && request!=actual) Ui.requestedGear(request) else Ui.clutchTemperature)
                 }
             } else Column(Modifier.weight(1f)) {
-                Text("Рычаг · ${p.value(t,"lever")}",style=MaterialTheme.typography.titleMedium)
-                Small(if (temp=="—") "Нет свежей температуры" else "Ждём следующие замеры")
+                Text(Ui.selector(p.value(t,"lever")),style=MaterialTheme.typography.titleMedium)
+                Small(if (temp=="—") Ui.noRecentTemperature else Ui.waitingForMoreSamples)
             }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=muted)
+            Chevron(expanded)
         }
     }
 }
 
-@Composable private fun CivicRow(title: String,value: String,open: ()->Unit) {
-    Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=open).heightIn(min=56.dp)
+@Composable internal fun CivicRow(title: String,value: String,icon: Int?=null,expanded: Boolean?=null,open: ()->Unit) {
+    val action=if (expanded==null) Modifier.clickable(role=Role.Button,onClick=open)
+        else Modifier.disclosure(expanded,open)
+    Row(Modifier.fillMaxWidth().then(action).heightIn(min=56.dp)
         .padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text(title,Modifier.weight(1f))
-        Text(value,style=MaterialTheme.typography.titleMedium)
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,Modifier.size(20.dp),tint=muted)
+        if (icon!=null) Icon(painterResource(icon),null,Modifier.size(22.dp),tint=muted)
+        if (compactText()) Column(Modifier.weight(1f)) {
+            Small(title)
+            Text(value,style=MaterialTheme.typography.titleMedium)
+        } else {
+            Text(title,Modifier.weight(1f))
+            Text(value,style=MaterialTheme.typography.titleMedium)
+        }
+        Chevron(expanded)
     }
     HorizontalDivider()
 }
@@ -115,10 +132,13 @@ import kotlin.math.*
     val fg=blue
     val bg=MaterialTheme.colorScheme.outlineVariant
     Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
-        Text(value,style=MaterialTheme.typography.headlineLarge.copy(fontWeight=FontWeight.Bold,fontFeatureSettings="tnum"))
-        Small("  об/мин")
+        val grouped=if (value.length>3 && value.all(Char::isDigit))
+            value.dropLast(3)+"\u202f"+value.takeLast(3) else value
+        Text(grouped,style=MaterialTheme.typography.headlineLarge.copy(
+            fontWeight=FontWeight.Bold,fontFeatureSettings="tnum"))
+        Small(Ui.rpmSpaced)
         Spacer(Modifier.weight(1f))
-        Small("Педаль  ")
+        Small(Ui.pedalSpaced)
         val percent=pedal.replace(',','.').toDoubleOrNull()?.takeIf { it.isFinite() }
         Text(percent?.let { "${it.roundToInt()} %" } ?: "—",style=MaterialTheme.typography.titleMedium)
     }
@@ -139,87 +159,108 @@ import kotlin.math.*
     val ms=p.elapsedMs
     val samples=slipWindow(p.slipTrace,ms)
     Row(Modifier.fillMaxWidth().padding(top=20.dp,bottom=12.dp),horizontalArrangement=Arrangement.SpaceBetween) {
-        Heading(if (gear(p.value(p.refreshed,"actual_code"))=="N") "Разность оборотов" else "Скольжение")
-        Small("об/мин")
+        Heading(if (gear(p.value(p.refreshed,"actual_code"))=="N") Ui.speedDifference else Ui.slip)
+        Small(Ui.rpm)
     }
     if (samples.isNotEmpty()) {
         val lo=samples.minOf { it.value }.toInt()
         val hi=samples.maxOf { it.value }.toInt()
-        if (gear(p.value(p.refreshed,"actual_code"))=="N") Small("На нейтрали скольжение не оценивается")
-        else Small("От $lo до $hi об/мин за выбранный отрезок")
+        if (gear(p.value(p.refreshed,"actual_code"))=="N") Small(Ui.slipIsnTEvaluatedInNeutral)
+        else Small(Ui.toRpmInThisWindow(lo, hi))
         TraceLine(samples,Modifier.fillMaxWidth().height(114.dp).padding(vertical=10.dp),ms-10000,ms+10000,centered=true)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-            Small(if (ms>=10000) replayClock(ms-10000) else "−10 с")
+            Small(if (ms>=10000) replayClock(ms-10000) else Ui.backTen)
             Text(replayClock(ms),style=MaterialTheme.typography.labelLarge)
-            Small(if (ms+10000<=p.durationMs) replayClock(ms+10000) else "+10 с")
+            Small(if (ms+10000<=p.durationMs) replayClock(ms+10000) else Ui.forwardTen)
         }
     } else if (p.indexing) LinearProgressIndicator(Modifier.fillMaxWidth())
-    else Small(if (p.indexFailed) "Не удалось построить график" else "В этом отрезке нет замеров скольжения")
+    else Small(if (p.indexFailed) Ui.couldnTPlotTheGraph else Ui.noSlipSamplesInThisWindow)
     val closest=p.marks.minByOrNull { abs(it.ms-ms) }
-    if (closest!=null && abs(closest.ms-ms)<=10000 && !p.recording) CivicRow("Переключение · ${replayClock(closest.ms)}","${closest.from} → ${closest.to}") {
+    if (closest!=null && abs(closest.ms-ms)<=10000 && !p.recording) CivicRow(Ui.shift(replayClock(closest.ms)),"${closest.from} → ${closest.to}") {
         TripService.instance?.apply { paused=true; seek(closest.ms) }
     }
 }
 
+@Composable private fun Details(content: @Composable ColumnScope.()->Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical=12.dp),
+        verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
+    HorizontalDivider()
+}
+
 @Composable internal fun CivicPanel(p: Panel,time: Long,layout: List<Block>,sensors: Map<String,Sensor>,edit: ()->Unit) {
     var clutch by rememberSaveable { mutableStateOf(false) }
-    var chart by rememberSaveable(p.source) { mutableStateOf(true) }
+    var chart by rememberSaveable(p.source) { mutableStateOf(false) }
     var engine by rememberSaveable { mutableStateOf(false) }
-    var heat by rememberSaveable { mutableStateOf(false) }
+    var fuel by rememberSaveable { mutableStateOf(false) }
     var power by rememberSaveable { mutableStateOf(false) }
     val warm=p.warmup(time)
     val showHeat=layout.any { it.visible && it.kind=="heat" }
     val rpm=listOf("FI_NE","ECM_rpm","TCM_NEW").maxByOrNull { p.values[it]?.time ?: Long.MIN_VALUE } ?: "ECM_rpm"
+    @Composable fun Summary() {
+        if (showHeat && warm.state==Heat.READY) ThermalCard(p,time,civic=true)
+        val volts=p.value(time,"FI_VB")
+        CivicRow(Ui.voltage,if (volts=="—") volts else Ui.voltageValue(volts),R.drawable.battery,power) { power=!power }
+        if (power) {
+            Small(Ui.fromTheEngineControlUnit)
+            Small(Ui.iShiftSupplyV(p.value(time,"TCM_VBAMT")))
+        }
+    }
     val scroll=rememberScrollState()
     Column(Modifier.verticalScroll(scroll)) {
         if (showHeat && warm.state!=Heat.READY) Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)) {
             ThermalCard(p,time)
         }
-        if (p.issues>0) Note("Ошибок обмена · ${p.issues}  ${p.error}",true)
-        CivicHeader(p,time) { clutch=!clutch }
-        Column(Modifier.fillMaxWidth().padding(horizontal=20.dp)) details@ {
-            if (clutch) Clutch(p,time)
-            if (p.replay && chart) {
-                SlipReview(p)
-                TextButton(onClick={chart=false}) { Text("Свернуть график") }
-                return@details
-            }
-            if (p.replay) TextButton(onClick={chart=true}) { Text("График скольжения") }
-            if (layout.any { it.kind=="engine" && it.visible }) {
-                Row(Modifier.fillMaxWidth().padding(top=12.dp).clickable { engine=!engine }.heightIn(min=46.dp),
-                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-                    Heading("Двигатель")
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,"Подробно",tint=muted)
+        if (p.issues>0) Note(Ui.communicationErrors(p.issues, p.error),true)
+        val blocks=layout.filter { it.visible && it.kind!="heat" }
+        val summaryAfter=blocks.indexOfFirst { it.kind=="engine" }.coerceAtLeast(0)
+        for ((index,block) in blocks.withIndex()) {
+            if (block.kind=="clutch") CivicHeader(p,time,clutch) { clutch=!clutch }
+            Column(Modifier.fillMaxWidth().padding(horizontal=20.dp)) {
+                if (block.kind=="clutch") {
+                    if (clutch) Details {
+                        Text(Ui.actuatorDeviation+" · "+p.delta(time),style=MaterialTheme.typography.titleMedium)
+                        ActuatorDetails(p,time)
+                    }
+                    if (p.replay && chart) SlipReview(p)
+                    if (p.replay && (chart || blocks.getOrNull(index+1)?.kind!="engine"))
+                        TextButton(onClick={chart=!chart}) { Text(if (chart) Ui.hideGraph else Ui.slipGraph) }
                 }
-                RpmGauge(p.value(time,rpm),p.value(time,"FI_APP"))
-                val lambda=p.value(time,"FI_LAMBDA").replace(',','.').toDoubleOrNull()
-                val mixture=when {
-                    p.value(time,"FI_FC")=="ON" || p.value(time,"FI_FCDEC")=="ON" -> "Отсечка"
-                    lambda==null || !lambda.isFinite() || lambda<=0 -> "—"
-                    else -> "λ %.2f".format(java.util.Locale.forLanguageTag("ru"),lambda)
+                if (block.kind=="engine") {
+                    val showGraph=p.replay && !chart && blocks.getOrNull(index-1)?.kind=="clutch"
+                    Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f).disclosure(engine) { engine=!engine }.heightIn(min=48.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f,fill=false)) { Heading(Ui.engine) }
+                            Chevron(engine)
+                        }
+                        if (showGraph && !compactText()) TextButton(onClick={chart=true}) { Text(Ui.slipGraph) }
+                    }
+                    if (showGraph && compactText()) TextButton(onClick={chart=true}) { Text(Ui.slipGraph) }
+                    RpmGauge(p.value(time,rpm),p.value(time,"FI_APP"))
+                    if (engine) Details { EngineDetails(p,time,rpm) }
+                    val lambda=p.value(time,"FI_LAMBDA").replace(',','.').toDoubleOrNull()
+                    val mixture=when {
+                        p.value(time,"FI_FC")=="ON" || p.value(time,"FI_FCDEC")=="ON" -> Ui.fuelCut
+                        lambda==null || !lambda.isFinite() || lambda<=0 -> "—"
+                        else -> "λ %.2f".format(uiLocale,lambda)
+                    }
+                    CivicRow(Ui.mixture,mixture,R.drawable.engine,fuel) { fuel=!fuel }
+                    if (fuel) Details { FuelDetails(p,time) }
                 }
-                CivicRow("Смесь",mixture) { engine=!engine }
-                if (engine) Engine(p,time,rpm)
+                if (block.kind=="") CustomCard(block,sensors,p,time)
+                if (index==summaryAfter) Summary()
+                if (block.kind=="misfires")
+                    Disclosure(Ui.misfiresCivicPanel,p.value(time,"FI_CMFIRE")) { MisfirePanel(p,time) }
             }
-            if (showHeat && warm.state==Heat.READY) {
-                CivicRow("Прогрет","ОЖ ${warm.water ?: "—"}°  Масло ${warm.oil ?: "—"}°") { heat=!heat }
-                if (heat) ThermalCard(p,time)
-            }
-            val volts=p.value(time,"FI_VB")
-            CivicRow("Питание",if (volts=="—") volts else "$volts В") { power=!power }
-            if (power) {
-                Small("По данным блока двигателя")
-                Small("Питание i-SHIFT · ${p.value(time,"TCM_VBAMT")} В")
-            }
-            layout.filter { it.visible && it.kind=="" }.forEach { CustomCard(it,sensors,p,time) }
-            if (layout.any { it.visible && it.kind=="misfires" })
-                Disclosure("Пропуски зажигания",p.value(time,"FI_CMFIRE")) { MisfirePanel(p,time) }
-            Disclosure("Источник данных",if (p.replay) "Повтор" else "ELM327") {
-                Small(p.status)
-                Small("Ответов · ${p.count}")
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal=20.dp)) {
+            if (blocks.isEmpty()) Summary()
+            Disclosure(Ui.dataSource,if (p.replay) Ui.replay else "ELM327") {
+                Small(p.displayStatus)
+                Small(Ui.replies(p.count))
                 if (p.position.isNotBlank()) Small(p.position)
             }
-            TextButton(onClick=edit,modifier=Modifier.align(Alignment.CenterHorizontally)) { Text("Настроить панель") }
+            TextButton(onClick=edit,modifier=Modifier.align(Alignment.CenterHorizontally)) { Text(Ui.editDashboard) }
         }
     }
 }

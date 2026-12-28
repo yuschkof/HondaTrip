@@ -29,42 +29,42 @@ private val reportDay=DateTimeFormatter.ofPattern("dd.MM.yyyy")
     val available=p.ready && !p.replay && !p.testing
     val blocked=when {
         state.reading!=null -> state.reading.title+"…"
-        p.readingCodes -> "Чтение кодов…"
-        p.recording -> "Закончи запись, чтобы не прерывать опрос датчиков."
-        p.moving -> "Проверка доступна после остановки."
+        p.readingCodes -> Ui.readingCodes
+        p.recording -> Ui.finishRecordingFirstToAvoidInterrupting
+        p.moving -> Ui.availableWhenStopped
         else -> null
     }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(top=10.dp,bottom=24.dp),
         verticalArrangement=Arrangement.spacedBy(12.dp)) {
         if (!available) {
-            Text(if (freeze) "Что происходило при ошибке" else "Сведения о машине",
+            Text(if (freeze) Ui.conditionsWhenTheFaultOccurred else Ui.vehicleDetails,
                 style=MaterialTheme.typography.titleMedium)
-            Text(if (freeze) "Если блок сохранил первый стоп-кадр, здесь появятся код ошибки, обороты, скорость и другие доступные показания."
-                else "При подключении приложение проверит, доступен ли VIN. Для Civic FK2 можно определить модельный год. Отдельно можно запросить самопроверки и калибровки блока.")
-            if (p.active) Note(if (p.replay) "В записи поездки нет этих данных." else p.status)
-            else Button(onClick=home) { Text("К подключению") }
+            Text(if (freeze) Ui.ifTheModuleStoredAFreeze
+                else Ui.onConnectionHShiftChecksVin)
+            if (p.active) Note(if (p.replay) Ui.thisDataIsnTIncludedIn else p.status)
+            else Button(onClick=home) { Text(Ui.connect) }
             if (p.error.isNotBlank()) Note(p.error,true)
-            TextButton(onClick=history) { Text("Открыть историю проверок") }
+            TextButton(onClick=history) { Text(Ui.viewDiagnosticHistory) }
             return@Column
         }
         if (!freeze) {
             Surface(shape=MaterialTheme.shapes.large,color=sheet) {
                 Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                    Text(id?.model ?: "Автомобиль OBD-II",style=MaterialTheme.typography.headlineSmall)
-                    id?.year?.let { Text("Модельный год · $it") }
+                    Text(id?.model ?: Ui.obdIiVehicle,style=MaterialTheme.typography.headlineSmall)
+                    id?.year?.let { Text(Ui.modelYear(it)) }
                     id?.maskedVin?.let { Text("VIN  $it") }
-                    if (id?.maskedVin!=null && id.model==null) Small("VIN не соответствует профилю FK2.")
-                    if (p.honda) Small("Профиль FK2 · двигатель и i-SHIFT")
-                    else if (id?.model!=null) Small("Сейчас активен OBD-II. Для данных коробки при следующем подключении выбери Honda FK2. Нужна поддержка CAN 29 бит.")
+                    if (id?.maskedVin!=null && id.model==null) Small(Ui.vinDoesnTMatchTheFk2)
+                    if (p.honda) Small(Ui.fk2ProfileEngineAndIShift)
+                    else if (id?.model!=null) Small(Ui.obdIiIsActiveSelectHonda)
                     id?.error?.let { Small(it) }
-                    if (state.ecu.isNotBlank()) Small("Блок OBD-II · ${state.ecu}")
+                    if (state.ecu.isNotBlank()) Small(Ui.obdIiModule(state.ecu))
                     if (id?.maskedVin==null && state.reading!=VehicleTask.IDENTITY)
                         TextButton(enabled=blocked==null,onClick={ TripService.instance?.requestVehicle(VehicleTask.IDENTITY) }) {
-                            Text("Повторить чтение VIN")
+                            Text(Ui.retryVinRequest)
                         }
                 }
             }
-            Small("Полный VIN не сохраняется. Для сравнения проверок используется его цифровой отпечаток.")
+            Small(Ui.theFullVinIsNeverSaved)
             val latest by produceState<HdsReport?>(null,id?.groupHash) {
                 val hash=id?.groupHash ?: return@produceState
                 value=withContext(Dispatchers.IO) {
@@ -73,10 +73,10 @@ private val reportDay=DateTimeFormatter.ofPattern("dd.MM.yyyy")
                 }
             }
             latest?.takeIf { it.vehicle==id?.groupHash }?.let {
-                TextButton(onClick=history) { Text("Отчёт HDS от ${it.time.format(reportDay)} · кодов ${it.count}") }
-                it.mileage?.let { odo -> Small("Пробег в отчёте · $odo (единица не указана)") }
+                TextButton(onClick=history) { Text(Ui.hdsReportFromCodes(it.time.format(reportDay), it.count)) }
+                it.mileage?.let { odo -> Small(Ui.reportedMileageUnitUnknown(odo)) }
             }
-        } else Small("Первый кадр OBD-II из памяти блока. Время чтения может отличаться от момента ошибки.")
+        } else Small(Ui.firstObdIiFrameStoredBy)
         if (blocked!=null) {
             if (state.reading!=null || p.readingCodes) LinearProgressIndicator(Modifier.fillMaxWidth())
             Small(blocked)
@@ -85,12 +85,12 @@ private val reportDay=DateTimeFormatter.ofPattern("dd.MM.yyyy")
         Button(modifier=Modifier.fillMaxWidth(),enabled=blocked==null,
             onClick={ TripService.instance?.requestVehicle(task) }) {
             Text(when {
-                timestamp!=null -> "Обновить данные"
-                freeze -> "Прочитать стоп-кадр"
-                else -> "Проверить OBD-II"
+                timestamp!=null -> Ui.refreshData
+                freeze -> Ui.readFreezeFrame
+                else -> Ui.checkObdIi
             })
         }
-        timestamp?.let { Small("Прочитано в ${readTime.format(it)}") }
+        timestamp?.let { Small(Ui.readAt(readTime.format(it))) }
         if (freeze) state.freeze?.let { frame ->
             if (frame.code!=null) {
                 Text(frame.code,style=MaterialTheme.typography.headlineMedium)
@@ -102,18 +102,18 @@ private val reportDay=DateTimeFormatter.ofPattern("dd.MM.yyyy")
                 }
                 title?.let { Text(it) }
                 frame.values.forEach { (key,v) -> Detail(key,v) }
-                if (frame.values.isEmpty()) Small("Блок не вернул дополнительные показания.")
-            } else if (frame.issues.isEmpty()) Note("Для первого кадра нет сохранённой ошибки.")
+                if (frame.values.isEmpty()) Small(Ui.noAdditionalReadingsReturned)
+            } else if (frame.issues.isEmpty()) Note(Ui.noStoredFaultForTheFirst)
             Issues(frame.issues)
         } else {
             state.report?.let { Inspection(it) }
-            if (state.report==null) Small("На стоянке можно прочитать состояние Check Engine, результаты самопроверок и счётчики блока. Опрос датчиков ненадолго приостановится.")
+            if (state.report==null) Small(Ui.whileParkedCheckTheEngineWarning)
         }
     }
 }
 
 @Composable private fun Issues(issues: List<String>) {
-    if (issues.isNotEmpty()) Note("Не получены данные\n"+issues.joinToString("\n"),true)
+    if (issues.isNotEmpty()) Note(Ui.missingDataN+issues.joinToString("\n"),true)
 }
 
 @Composable private fun Detail(label: String,value: String) {
@@ -127,24 +127,24 @@ private val reportDay=DateTimeFormatter.ofPattern("dd.MM.yyyy")
 }
 
 @Composable private fun Inspection(r: VehicleReport) {
-    r.mil?.let { Detail("Check Engine",if (it) "Включён" else "Выключен") }
-    r.dtcCount?.let { Detail("Кодов по данным блока",it.toString()) }
+    r.mil?.let { Detail("Check Engine",if (it) Ui.onVehiclePage else Ui.offVehiclePage) }
+    r.dtcCount?.let { Detail(Ui.moduleCodeCount,it.toString()) }
     if (r.monitors.isNotEmpty() || r.cycleMonitors.isNotEmpty())
-        Small("Готовность означает, что блок выполнил проверку. Результат ищи в кодах ошибок.")
-    listOf("После сброса ошибок" to r.monitors,"Текущий цикл" to r.cycleMonitors).forEach { (label,items) ->
+        Small(Ui.readyMeansTheModuleHasCompleted)
+    listOf(Ui.sinceCodesWereCleared to r.monitors,Ui.currentCycle to r.cycleMonitors).forEach { (label,items) ->
         if (items.isNotEmpty()) {
-            Text("$label · ${items.count { it.ready }} из ${items.size}",style=MaterialTheme.typography.titleMedium,color=blue)
-            items.forEach { Detail(it.name,if (it.ready) "Готово" else "Не завершено") }
+            Text(Ui.monitorProgress(label, items.count { it.ready }, items.size),style=MaterialTheme.typography.titleMedium,color=blue)
+            items.forEach { Detail(it.name,if (it.ready) Ui.done else Ui.incomplete) }
         }
     }
-    r.warmups?.let { Detail("Прогревов после сброса",it.toString()) }
-    r.kmSinceClear?.let { Detail("Путь после сброса","$it км") }
-    r.minutesSinceClear?.let { Detail("Время после сброса","$it мин") }
-    r.kmWithMil?.let { Detail("Путь с Check Engine","$it км") }
-    r.minutesWithMil?.let { Detail("Время с Check Engine","$it мин") }
-    r.calibrations.forEach { Detail("Калибровка",it) }
-    r.cvns.forEach { Detail("Контрольное число CVN",it) }
-    if (r==VehicleReport()) Note("Блок не указал поддерживаемых параметров проверки.")
+    r.warmups?.let { Detail(Ui.warmUpsSinceReset,it.toString()) }
+    r.kmSinceClear?.let { Detail(Ui.distanceSinceReset,Ui.kmVehiclePage(it)) }
+    r.minutesSinceClear?.let { Detail(Ui.timeSinceReset,Ui.minVehiclePage(it)) }
+    r.kmWithMil?.let { Detail(Ui.distanceWithMilOn,Ui.kmVehiclePage(it)) }
+    r.minutesWithMil?.let { Detail(Ui.timeWithMilOn,Ui.minVehiclePage(it)) }
+    r.calibrations.forEach { Detail(Ui.calibration,it) }
+    r.cvns.forEach { Detail(Ui.calibrationVerificationNumber,it) }
+    if (r==VehicleReport()) Note(Ui.theModuleDidnTListAny)
     Issues(r.issues)
 }
 
@@ -157,17 +157,17 @@ private val reportDay=DateTimeFormatter.ofPattern("dd.MM.yyyy")
     var saving by remember(result) { mutableStateOf(false) }
     var saved by remember(result) { mutableStateOf(false) }
     var failed by remember(result) { mutableStateOf(false) }
-    if (saved) Small("Сохранено в истории проверок")
-    else TextButton(onClick={ dialog=true }) { Text("Сохранить проверку") }
-    if (dialog) AlertDialog(onDismissRequest={ if (!saving) dialog=false },title={ Text("Сохранить проверку") },
+    if (saved) Small(Ui.savedToDiagnosticHistory)
+    else TextButton(onClick={ dialog=true }) { Text(Ui.saveScan) }
+    if (dialog) AlertDialog(onDismissRequest={ if (!saving) dialog=false },title={ Text(Ui.saveScan) },
         text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                Small(if (vehicle.isBlank()) "VIN не получен. Сравнение с предыдущими проверками недоступно."
-                    else "Для сравнения с этой машиной сохранится отпечаток VIN.")
+                Small(if (vehicle.isBlank()) Ui.noVinComparisonWithPreviousScans
+                    else Ui.aVinFingerprintWillBeSaved)
                 OutlinedTextField(mileage,{ input -> mileage=input.filter { it in '0'..'9' }.take(7) },
-                    label={ Text("Пробег, км") },supportingText={ Text("Можно пропустить") },
+                    label={ Text(Ui.odometerKm) },supportingText={ Text(Ui.optional) },
                     keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true)
-                if (failed) Note("Проверка не сохранена. Проверь свободное место и повтори.",true)
+                if (failed) Note(Ui.scanNotSavedCheckFreeSpace,true)
             }
         },confirmButton={
             TextButton(enabled=!saving,onClick={
@@ -181,6 +181,6 @@ private val reportDay=DateTimeFormatter.ofPattern("dd.MM.yyyy")
                     saving=false
                     dialog=!saved
                 }
-            }) { Text("Сохранить") }
-        },dismissButton={ TextButton(enabled=!saving,onClick={ dialog=false }) { Text("Отмена") } })
+            }) { Text(Ui.save) }
+        },dismissButton={ TextButton(enabled=!saving,onClick={ dialog=false }) { Text(Ui.cancel) } })
 }

@@ -6,18 +6,32 @@ def catalog = new File(base, 'profiles/signals.json')
 def diagnostics = new File(base, 'profiles/diagnostic-signals.json')
 def help = new File(base, 'profiles/sensor-help.json')
 def faults = new File(base, 'profiles/faults.json')
+def helpEn = new File(base, 'profiles/sensor-help-en.json')
+def faultsEn = new File(base, 'profiles/faults-en.json')
 def profileFile = new File(base, 'profiles/honda-fk2-ishift.json')
 def parking = new File(base, 'samples/trips/Honda-20261226-121232-921.csv')
 def maneuvers = new File(base, 'samples/replay/iShift-20261226-123235.jsonl')
 def generated = layout.buildDirectory.dir('generated/tripAssets')
 tasks.register('tripAssets') {
-    inputs.files catalog, diagnostics, help, faults, profileFile, parking, maneuvers
+    inputs.files catalog, diagnostics, help, faults, helpEn, faultsEn, profileFile, parking, maneuvers
     outputs.dir generated
     doLast {
         def dest = generated.get().asFile
         dest.mkdirs()
         def json = new JsonSlurper()
         def profile = json.parse(profileFile, 'UTF-8')
+        // Keep translations in lockstep with the original signal and fault IDs.
+        [[help,helpEn,1,'help-en.tsv'],[faults,faultsEn,2,'faults-en.tsv']].each { spec ->
+            def (source,translation,keySize,target) = spec
+            def rows = json.parse(translation,'UTF-8')
+            assert rows.collect { it.take(keySize) } == json.parse(source,'UTF-8').collect { it.take(keySize) }
+            new File(dest,target).withWriter('UTF-8') { w ->
+                rows.each { row ->
+                    assert row.size()==3 && row[2] && row.every { !(it =~ /[\t\r\n]/) }
+                    w.write(row.join('\t') + '\n')
+                }
+            }
+        }
         // Keep APK asset hashes identical on Windows and Linux.
         new File(dest,'faults.tsv').withWriter('UTF-8') { w ->
             json.parse(faults,'UTF-8').each { row ->

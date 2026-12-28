@@ -6,17 +6,17 @@ internal fun listenCan(wire: Wire, protocol: String, active: ()->Boolean, progre
     val protocols=when (protocol) {
         "6","7" -> listOf("6","7")
         "8","9" -> listOf("8","9")
-        else -> error("Сначала проверь связь на стоянке")
+        else -> error(Ui.testTheConnectionWhileParkedFirst)
     }
     fun configure(cmd: String) {
         val raw=wire.command(cmd,3500)
         val reply=try { Elm.lines(raw,cmd).joinToString("") } catch (_: IllegalArgumentException) {
-            throw IllegalArgumentException("Адаптер не подтвердил $cmd. Проверка CAN остановлена.")
+            throw IllegalArgumentException(Ui.noConfirmationForCanCheckStopped(cmd))
         }
-        check(if (cmd=="ATZ") reply.isNotBlank() else reply=="OK") { "Адаптер не подтвердил $cmd" }
+        check(if (cmd=="ATZ") reply.isNotBlank() else reply=="OK") { Ui.adapterDidnTConfirm(cmd) }
     }
     for (cmd in listOf("ATZ","ATE0","ATL0","ATH1","ATS1","ATCAF0","ATCFC0")) {
-        if (!active()) return "Отключено"
+        if (!active()) return Ui.disconnected
         configure(cmd)
     }
     val frames=mutableMapOf<String,Int>()
@@ -25,7 +25,7 @@ internal fun listenCan(wire: Wire, protocol: String, active: ()->Boolean, progre
     var invalid=0
     for ((idx,p) in protocols.withIndex()) {
         if (!active() || full) break
-        progress("Слушаем CAN · ${if (idx==0) 11 else 29} бит · до 4 с")
+        progress(Ui.listeningToBitCanUpTo(if (idx==0) 11 else 29))
         configure("ATTP$p")
         configure("ATCSM1")
         if (!active()) break
@@ -34,7 +34,7 @@ internal fun listenCan(wire: Wire, protocol: String, active: ()->Boolean, progre
             when (line) {
                 "", "STOPPED","ATMA","NODATA" -> Unit
                 "BUFFERFULL" -> full=true
-                "?", "ERROR", "CANERROR", "BUSERROR" -> error("Адаптер не смог прослушать CAN")
+                "?", "ERROR", "CANERROR", "BUSERROR" -> error(Ui.adapterCouldnTMonitorCan)
                 else -> {
                     val len=if (line.length%2==1) 3 else 8
                     val id=line.take(len)
@@ -49,9 +49,9 @@ internal fun listenCan(wire: Wire, protocol: String, active: ()->Boolean, progre
     }
     val top=frames.entries.sortedByDescending { it.value }.take(8).joinToString(" · ") { "${it.key} ×${it.value}" }
     return buildString {
-        if (frames.isEmpty()) append("Кадров CAN не получено. Проверь зажигание и поддержку мониторинга ELM.")
-        else append("CAN · кадров ${frames.values.sum()} · ID ${frames.size}\n$top\nНазначение сигналов не определено.")
-        if (full) append("\nПереполнение буфера. Выборка неполная.")
-        if (invalid>0) append("\nНераспознанных строк — $invalid")
+        if (frames.isEmpty()) append(Ui.noCanFramesReceivedCheckIgnition)
+        else append(Ui.canFramesIdsNNsignalDefinitions(frames.values.sum(), frames.size, top))
+        if (full) append(Ui.nbufferOverflowPartialSample)
+        if (invalid>0) append(Ui.nunrecognisedLines(invalid))
     }
 }

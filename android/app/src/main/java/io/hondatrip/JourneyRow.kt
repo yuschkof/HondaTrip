@@ -15,7 +15,7 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val tripDate=DateTimeFormatter.ofPattern("d MMMM yyyy",Locale.forLanguageTag("ru"))
+private val tripDate get() = DateTimeFormatter.ofPattern("d MMMM yyyy",uiLocale)
 private val tripTime=DateTimeFormatter.ofPattern("HH:mm:ss")
 
 @Composable internal fun JourneyRow(file: File,decoder: Decoder,library: TripLibrary,log: Boolean,first: Boolean,
@@ -43,28 +43,28 @@ private val tripTime=DateTimeFormatter.ofPattern("HH:mm:ss")
                 Text(if (end==null) tripTime.format(start) else "${tripTime.format(start)} – ${tripTime.format(end)}",
                     style=if (first) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
             }
-            if (favorite) Icon(Icons.Default.Star,"В избранном",tint=blue)
+            if (favorite) Icon(Icons.Default.Star,Ui.inFavourites,tint=blue)
             Box {
-                IconButton(onClick={menu=true}) { Icon(Icons.Default.MoreVert,"Действия с записью") }
+                IconButton(onClick={menu=true}) { Icon(Icons.Default.MoreVert,Ui.tripActions) }
                 DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
                     if (!log) {
-                        DropdownMenuItem(text={Text("С начала")},enabled=enabled && trip!=null,onClick={menu=false;play(0)})
-                        DropdownMenuItem(text={Text(if (favorite) "Убрать из избранного" else "В избранное")},onClick={menu=false;star()})
+                        DropdownMenuItem(text={Text(Ui.fromStart)},enabled=enabled && trip!=null,onClick={menu=false;play(0)})
+                        DropdownMenuItem(text={Text(if (favorite) Ui.removeFromFavourites else Ui.addToFavourites)},onClick={menu=false;star()})
                     }
-                    DropdownMenuItem(text={Text("Экспорт CSV")},onClick={menu=false;save()})
+                    DropdownMenuItem(text={Text(Ui.exportCsv)},onClick={menu=false;save()})
                 }
             }
         }
         Small(listOfNotNull(trip?.let {replayClock(it.duration)},name.substringBefore('-'),
-            if (notes.isNotEmpty()) "Меток  ${notes.size}" else null,
-            if (log) "${file.length()/1024} КБ" else null,if ("recovered" in name) "Восстановлено" else null).joinToString("  ·  "))
+            if (notes.isNotEmpty()) Ui.markersJourneyRow(notes.size) else null,
+            if (log) Ui.kb(file.length()/1024) else null,if ("recovered" in name) Ui.recovered else null).joinToString("  ·  "))
         if (!log && span==null) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (span?.isFailure==true) Note("Не удалось прочитать запись. Экспорт CSV доступен в меню.",true)
+        if (span?.isFailure==true) Note(Ui.couldnTReadThisTripYou,true)
         if (showChart && trip!=null) {
             val points=preview.orEmpty()
             Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.SpaceBetween) {
-                Small("Сцепление")
-                Text("Макс. ${points.maxOf { it.value }.toInt()} °C",style=MaterialTheme.typography.labelLarge)
+                Small(Ui.clutch)
+                Text(Ui.peakC(points.maxOf { it.value }.toInt()),style=MaterialTheme.typography.labelLarge)
             }
             TraceLine(points,Modifier.fillMaxWidth().height(78.dp).padding(5.dp),0,trip.duration,
                 maxGap=maxOf(4000,trip.duration/80))
@@ -73,9 +73,9 @@ private val tripTime=DateTimeFormatter.ofPattern("HH:mm:ss")
             shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)) {
             Icon(Icons.Default.PlayArrow,null)
             Spacer(Modifier.width(8.dp))
-            Text(if (resume>0) "Продолжить с ${replayClock(resume)}" else "Смотреть поездку")
+            Text(if (resume>0) Ui.resumeAt(replayClock(resume)) else Ui.playTrip)
         } else if (log || resume>0) TextButton(enabled=log || enabled,onClick={ if (log) save() else play(resume) }) {
-            Text(if (log) "Экспорт CSV" else "Продолжить с ${replayClock(resume)}")
+            Text(if (log) Ui.exportCsv else Ui.resumeAt(replayClock(resume)))
         }
         HorizontalDivider(Modifier.padding(top=6.dp))
     }

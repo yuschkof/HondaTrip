@@ -22,11 +22,13 @@ import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private enum class View(val title: String) {
-    CAR("Автомобиль"), CODES("Коды ошибок"), FREEZE("Стоп-кадр"), REPORTS("История проверок"),
-    LEARNING("Адаптация i-SHIFT"), GEARS("Переключения"), ENGINE("Двигатель"),
-    ABS("ABS и VSA · бета"), ELECTRIC("Электрика"), CLIMATE("Климат"), CRUISE("Круиз-контроль"),
-    GUIDE("Системы HDS")
+private enum class View(private val titleText: () -> String) {
+    CAR({ Ui.vehicle }), CODES({ Ui.faultCodes }), FREEZE({ Ui.freezeFrame }), REPORTS({ Ui.diagnosticHistory }),
+    LEARNING({ Ui.iShiftLearning }), GEARS({ Ui.gearChanges }), ENGINE({ Ui.engine }),
+    ABS({ Ui.absVsaBeta }), ELECTRIC({ Ui.electrical }), CLIMATE({ Ui.climate }), CRUISE({ Ui.cruiseControl }),
+    GUIDE({ Ui.hdsSystems });
+
+    val title get() = titleText()
 }
 
 @Composable private fun MenuGroup(title: String, entries: List<Pair<View,String>>, select: (View)->Unit) {
@@ -62,67 +64,67 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
     sensors[key]?.let { ParameterSheet(it,decoder.help[key],p,time) { key="" } }
     val states=contacts.indices.map { p.values["TCM_AMTCLTP${it+1}"]?.value }
     val count=states.count { it=="Learnt" }
-    val trained=if (states.all { it!=null }) "Обучено точек · $count из 3" else "Точки контакта и трение"
+    val trained=if (states.all { it!=null }) Ui.pointsLearned(count) else Ui.contactPointsAndFriction
     val pages=rememberSaveableStateHolder()
     if (current==null) {
         pages.SaveableStateProvider("overview") {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=24.dp)) {
-                Heading("Диагностика")
+                Heading(Ui.diagnostics)
                 Spacer(Modifier.height(6.dp))
                 Small(when {
-                    p.replay -> "Повтор поездки · ${replayClock(p.elapsedMs)}"
-                    p.ready -> "Текущий сеанс · только чтение"
+                    p.replay -> Ui.tripReplay(replayClock(p.elapsedMs))
+                    p.ready -> Ui.liveSessionReadOnly
                     p.active -> p.status
-                    else -> "Справочник доступен без подключения"
+                    else -> Ui.browseTheGuideOffline
                 })
                 val vehicle=p.vehicle
                 val identity=vehicle.identity
                 val car=when {
-                    vehicle.reading==VehicleTask.IDENTITY -> "Читаю VIN…"
+                    vehicle.reading==VehicleTask.IDENTITY -> Ui.readingVin
                     identity?.maskedVin!=null -> listOfNotNull(identity.model,identity.year,identity.maskedVin).joinToString(" · ")
-                    else -> "VIN, готовность систем и калибровки"
+                    else -> Ui.vinReadinessAndCalibration
                 }
                 val codes=when {
-                    p.readingCodes -> "Идёт чтение…"
-                    p.faults==null -> "Чтение OBD-II и справочник"
-                    p.faults.error.isNotEmpty() -> "Не удалось прочитать коды"
-                    else -> "Сохранено в OBD-II · ${p.faults.codes.size}"
+                    p.readingCodes -> Ui.reading
+                    p.faults==null -> Ui.obdIiScanAndCodeLookup
+                    p.faults.error.isNotEmpty() -> Ui.couldnTReadCodes
+                    else -> Ui.storedObdIiCodes(p.faults.codes.size)
                 }
                 val powertrain=listOf(
-                    View.ENGINE to "Смесь, пропуски и нагрузка",
+                    View.ENGINE to Ui.fuelMixtureMisfiresAndLoad,
                     View.LEARNING to trained,
-                    View.GEARS to if (p.shifts.isEmpty()) "Время по парам передач" else "Замеры времени · ${p.shifts.size}",
-                    View.ABS to "Обороты колёс по данным коробки"
+                    View.GEARS to if (p.shifts.isEmpty()) Ui.shiftTimesByGearPair else Ui.timingSamples(p.shifts.size),
+                    View.ABS to Ui.wheelSpeedsFromTheTransmission
                 )
                 val equipment=listOf(
-                    View.ELECTRIC to "Питание, нагрузка и усилитель руля",
-                    View.CLIMATE to "Кондиционер и вентиляторы",
-                    View.CRUISE to "Управление и причины отключения",
-                    View.GUIDE to "Кузов, приборы, датчик дождя и света"
+                    View.ELECTRIC to Ui.powerLoadAndSteeringAssist,
+                    View.CLIMATE to Ui.airConditioningAndFans,
+                    View.CRUISE to Ui.controlsAndCancellationHistory,
+                    View.GUIDE to Ui.bodyInstrumentsRainAndLightSensor
                 )
-                if (!p.replay) MenuGroup("Проверка автомобиля",listOf(
+                if (!p.replay) MenuGroup(Ui.vehicleChecks,listOf(
                     View.CAR to car,
                     View.CODES to codes,
-                    View.FREEZE to (vehicle.freeze?.code ?: "Условия в момент ошибки"),
-                    View.REPORTS to "Отчёты HDS и результаты OBD-II"
+                    View.FREEZE to (vehicle.freeze?.code ?: Ui.conditionsWhenAFaultOccurred),
+                    View.REPORTS to Ui.hdsReportsAndObdIiResults
                 )) { view=it }
-                MenuGroup("Двигатель и ходовая",powertrain) { view=it }
-                MenuGroup("Оборудование",equipment) { view=it }
-                if (p.replay) MenuGroup("Справочная информация",listOf(
-                    View.CODES to "Поиск по коду или описанию",
-                    View.REPORTS to "Проверки вне записи поездки"
+                MenuGroup(Ui.powertrainAndChassis,powertrain) { view=it }
+                MenuGroup(Ui.equipment,equipment) { view=it }
+                if (p.replay) MenuGroup(Ui.reference,listOf(
+                    View.CODES to Ui.searchByCodeOrDescription,
+                    View.REPORTS to Ui.checksOutsideTripRecording
                 )) { view=it }
                 if (!p.active) {
                     Spacer(Modifier.height(16.dp))
-                    Small("Для показаний подключи адаптер или открой запись FK2 в «Поездках».")
-                    TextButton(onClick=home) { Text("К подключению") }
+                    Small(Ui.connectAnAdapterOrOpenAn)
+                    TextButton(onClick=home) { Text(Ui.connect) }
                 }
             }
         }
         return
     }
     Row(verticalAlignment=Alignment.CenterVertically) {
-        IconButton(onClick={ view=null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"К разделам диагностики") }
+        IconButton(onClick={ view=null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack,Ui.backToDiagnostics) }
         Heading(current.title)
     }
     pages.SaveableStateProvider(current.name) {
@@ -137,8 +139,8 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                     EquipmentIndex()
                     return@Column
                 }
-                if (!p.ready) Small(if (p.active) p.status else "Нет показаний. Подключись или запусти повтор поездки.")
-                else Small(if (p.replay) "В записи · ${replayClock(p.elapsedMs)}" else "Текущий сеанс")
+                if (!p.ready) Small(if (p.active) p.status else Ui.noReadingsConnectOrReplayA)
+                else Small(if (p.replay) Ui.recording(replayClock(p.elapsedMs)) else Ui.liveSession)
                 @Composable fun readings(keys: List<String>) {
                     keys.forEach { id ->
                         val sensor=sensors.getValue(id)
@@ -151,46 +153,46 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                     View.LEARNING -> {
                         Text(trained,style=MaterialTheme.typography.titleMedium,color=blue)
                         contacts.forEachIndexed { i,id ->
-                            val status=states[i]?.let(::sensorValue) ?: "Нет статуса"
-                            Measurement("Точка ${i+1} · ${listOf("долгосрочная","средняя","краткосрочная")[i]}",
-                                p,time,id,"мм",status) { key=id }
+                            val status=states[i]?.let(::sensorValue) ?: Ui.statusUnavailable
+                            Measurement(Ui.learningPoint(i+1, listOf(Ui.longTerm,Ui.mediumTerm,Ui.shortTerm)[i]),
+                                p,time,id,Ui.mm,status) { key=id }
                         }
-                        Small("Ориентир HDS · 7–14 мм для каждой точки")
-                        SectionTitle("Коэффициенты трения")
+                        Small(Ui.hdsReference714MmPer)
+                        SectionTitle(Ui.frictionCoefficients)
                         readings(friction)
-                        Small("Ориентир HDS · 200–700. По коэффициентам нельзя вычислить процент износа.")
-                        SectionTitle("Как проходит обучение")
-                        Text("Блок запоминает положения привода и синхронизаторов, затем уточняет момент схватывания. В динамическом режиме перед третьей точкой отдельно обучается трение.")
-                        Small("Здесь показаны сохранённые значения. Запуск адаптации не предусмотрен.")
+                        Small(Ui.hdsReference200700TheseValues)
+                        SectionTitle(Ui.howLearningWorks)
+                        Text(Ui.theControlUnitStoresActuatorAnd)
+                        Small(Ui.theseValuesAreSavedByThe)
                     }
                     View.ENGINE -> {
-                        SectionTitle("Смесь и коррекции")
+                        SectionTitle(Ui.mixtureAndFuelTrims)
                         if (p.active && !p.honda) readings(listOf("STFT_pct","LTFT_pct","load_pct","timing_deg"))
                         else {
                             readings(listOf("FI_FSS","FI_LAMBDA","FI_KLAF","FI_KLAFAVE","FI_FC","FI_KNRTD"))
-                            Small("λ ниже 1 — богаче, выше 1 — беднее стехиометрии. Учитывай отсечку, прогрев и режим подачи топлива.")
-                            SectionTitle("Пропуски")
+                            Small(Ui.aLambdaBelow1MeansRich)
+                            SectionTitle(Ui.misfires)
                             readings(listOf("FI_CMFIRE","FI_MFCYL"))
                             p.values["FI_MFCYL"]?.value?.let { mask ->
                                 val cylinders=(1..4).filter { mask.reversed().getOrNull(it-1)=='1' }
-                                if (cylinders.isNotEmpty()) Small("Цилиндры в последней маске · ${cylinders.joinToString()}")
+                                if (cylinders.isNotEmpty()) Small(Ui.cylindersInTheLatestMask(cylinders.joinToString()))
                             }
-                            SectionTitle("Электрическая нагрузка")
+                            SectionTitle(Ui.electricalLoad)
                             readings(listOf("FI_VB","FI_ELOAD"))
-                            Measurement("Ток электроусилителя",p,time,"FI_IEPSLD","А")
-                            Measurement("Команда вентилятора",p,time,"FI_FANC","")
-                            SectionTitle("Масло")
+                            Measurement(Ui.epsCurrent,p,time,"FI_IEPSLD",Ui.a)
+                            Measurement(Ui.fanCommand,p,time,"FI_FANC","")
+                            SectionTitle(Ui.oil)
                             readings(listOf("FI_OILT","FI_CNDOLVL"))
-                            Measurement("Средний уровень",p,time,"FI_LOILREF","мм")
-                            Small("Ток ЭУР, команда вентилятора и средний уровень — экспериментальные поля. Для уровня нет подтверждённого пересчёта в литры.")
+                            Measurement(Ui.averageLevel,p,time,"FI_LOILREF",Ui.mm)
+                            Small(Ui.epsCurrentFanCommandAndAverage)
                         }
                     }
                     View.ABS -> {
-                        Text("Данные через i-SHIFT",style=MaterialTheme.typography.titleMedium,color=blue)
-                        Small("Прямого опроса ABS нет. Это сигналы, которые получает коробка. Они не подтверждают исправность тормозов.")
+                        Text(Ui.dataViaIShift,style=MaterialTheme.typography.titleMedium,color=blue)
+                        Small(Ui.theseSignalsComeFromTheTransmission)
                         WheelGrid(p,time)
                         readings(listOf("TCM_ABSACT","TCM_VSAACT","TCM_AMTFTBRK","TCM_HNDBRK"))
-                        TextButton(onClick={ view=View.CODES }) { Text("Справочник кодов") }
+                        TextButton(onClick={ view=View.CODES }) { Text(Ui.codeLookup) }
                     }
                     else -> Unit
                 }
@@ -218,7 +220,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
         }
         if (stacked) Text(label,style=MaterialTheme.typography.titleMedium,color=if (stale) muted else ink)
         if (caption!=null) Small(caption)
-        if (stale) Small("Замер ${age!!/1000} с назад")
+        if (stale) Small(Ui.sampleAge(age!!/1000))
         HorizontalDivider(Modifier.padding(top=9.dp))
     }
 }
@@ -226,16 +228,16 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
 @Composable internal fun WheelGrid(p: Panel,time: Long,selected: String?=null) {
     Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
-            Small("Обороты колёс · об/мин")
-            listOf("Переднее","Заднее").forEachIndexed { axle,title ->
+            Small(Ui.wheelSpeedRpm)
+            listOf(Ui.front,Ui.rear).forEachIndexed { axle,title ->
                 Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    listOf("левое","правое").forEachIndexed { side,label ->
+                    listOf(Ui.left,Ui.right).forEachIndexed { side,label ->
                         val k=wheelKeys[2*axle+side]
                         val v=p.values[k]
                         Column(Modifier.weight(1f)) {
                             Text("$title $label",color=if (k==selected) blue else muted,style=MaterialTheme.typography.bodySmall)
                             Text(v?.let { sensorValue(it.value) } ?: "—",style=MaterialTheme.typography.titleLarge)
-                            if (v!=null && time-v.time>=4000) Small("${(time-v.time)/1000} с назад")
+                            if (v!=null && time-v.time>=4000) Small(Ui.secondsAgo((time-v.time)/1000))
                         }
                     }
                 }
@@ -253,13 +255,13 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
     val list=androidx.compose.foundation.lazy.rememberLazyListState()
     LazyColumn(state=list,contentPadding=PaddingValues(bottom=20.dp)) {
         item {
-            Small(if (p.replay) "Вся запись · время по данным 24D5" else "Текущий сеанс · время по данным 24D5")
+            Small(if (p.replay) Ui.fullTrip24D5Timing else Ui.liveSession24D5Timing)
             if (p.indexing) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (p.indexFailed) Note("Не удалось разобрать запись. Попробуй другой файл.",true)
+            if (p.indexFailed) Note(Ui.couldnTReadThisTripTry,true)
             Row(Modifier.padding(vertical=12.dp)) {
-                SmallCell("Пара",Modifier.weight(1f))
-                SmallCell("Медиана",Modifier.weight(1.2f))
-                SmallCell("Замеры",Modifier.weight(1f))
+                SmallCell(Ui.gears,Modifier.weight(1f))
+                SmallCell(Ui.median,Modifier.weight(1.2f))
+                SmallCell(Ui.samples,Modifier.weight(1f))
             }
         }
         items(5) { index ->
@@ -268,22 +270,22 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
             val seconds=remember(readings) { medianSeconds(readings) }
             val selected=pair==from
             Row(Modifier.fillMaxWidth().background(if (selected) tint else sheet)
-                .clickable(enabled=seconds!=null,onClickLabel="Фильтр по передаче") { pair=if (selected) 0 else from }
+                .clickable(enabled=seconds!=null,onClickLabel=Ui.filterByGear) { pair=if (selected) 0 else from }
                 .heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text("$from → ${from+1}",Modifier.weight(1f).padding(start=10.dp),fontWeight=FontWeight.Bold)
-                Text(seconds?.let { numberText(it)+" с" } ?: "—",Modifier.weight(1.2f),color=blue)
+                Text(seconds?.let { numberText(it)+Ui.secondsSuffix } ?: "—",Modifier.weight(1.2f),color=blue)
                 Text(if (seconds==null) "—" else readings.size.toString(),Modifier.weight(1f))
             }
             HorizontalDivider()
         }
         item {
             Spacer(Modifier.height(14.dp))
-            Small("Предполагаемая длительность переключений. Учитываются изменения ненулевого времени. Одинаковые значения подряд неразличимы.")
-            if (!p.indexing && events.isEmpty()) Note("Нет изменений времени. Для анализа нужна запись FK2 с группой 24D5 и переключениями вверх.")
+            Small(Ui.estimatedShiftTimesOnlyChangesBetween)
+            if (!p.indexing && events.isEmpty()) Note(Ui.noTimingChangesChooseAnFk2)
             if (events.isNotEmpty()) {
-                SectionTitle(if (pair==0) "Обновления времени" else "Обновления · $pair → ${pair+1}")
-                if (seekable) Small("Нажми на строку, чтобы остановить повтор на этом замере.")
-                if (pair!=0) TextButton(onClick={ pair=0 }) { Text("Все передачи") }
+                SectionTitle(if (pair==0) Ui.timingUpdates else Ui.updates(pair, pair+1))
+                if (seekable) Small(Ui.tapARowToPausePlayback)
+                if (pair!=0) TextButton(onClick={ pair=0 }) { Text(Ui.allGears) }
             }
         }
         items(entries.asReversed()) { event ->
@@ -293,7 +295,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                 verticalAlignment=Alignment.CenterVertically) {
                 Text(replayClock(event.ms),color=if (seekable) blue else muted)
                 Text(event.pair)
-                Text(numberText(event.seconds)+" с",style=MaterialTheme.typography.titleMedium)
+                Text(numberText(event.seconds)+Ui.secondsSuffix,style=MaterialTheme.typography.titleMedium)
             }
             HorizontalDivider()
         }
@@ -328,34 +330,34 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
         if (!keyboard && query.isBlank()) item(key="obd") {
             Surface(shape=MaterialTheme.shapes.large,color=sheet) {
                 Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
-                    Text("Сохранённые коды OBD-II",style=MaterialTheme.typography.titleMedium)
+                    Text(Ui.storedObdIiCodesAnalysisPage,style=MaterialTheme.typography.titleMedium)
                     when {
-                        p.replay -> Small("В повторе доступен только справочник. Чтение возможно при подключении к машине.")
+                        p.replay -> Small(Ui.onlyCodeLookupIsAvailableDuring)
                         !canRead -> {
-                            Small("Для чтения подключи ELM327 на панели. Запрашивается только выбранный блок OBD-II.")
+                            Small(Ui.connectTheElm327OnTheDashboard)
                             if (p.error.isNotBlank()) Note(p.error,true)
                         }
                         p.readingCodes -> {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Small("Ожидание ответа блока…")
+                            Small(Ui.waitingForTheModule)
                         }
                         else -> {
-                            Small("Только сохранённые коды выбранного блока. Отдельная память i-SHIFT и ABS не опрашивается.")
+                            Small(Ui.storedCodesFromTheSelectedModule)
                             if (result!=null) {
                                 val clock=DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
-                                Small("Последняя попытка · ${clock.format(result.received)}  ${result.ecu}")
-                                if (result.error.isNotBlank()) Note("Нет результата · ${result.error}",true)
-                                else if (result.codes.isEmpty()) Text("Блок вернул 0 кодов",color=mint)
+                                Small(Ui.lastAttempt(clock.format(result.received), result.ecu))
+                                if (result.error.isNotBlank()) Note(Ui.noResult(result.error),true)
+                                else if (result.codes.isEmpty()) Text(Ui.theModuleReturnedNoCodes,color=mint)
                                 else result.codes.forEach { code ->
                                     val desc=catalog?.find { it.system=="OBD-II" && it.code==code }
-                                    TextButton(onClick={ query=code }) { Text("$code  ·  "+(desc?.title ?: "Открыть справочник")) }
+                                    TextButton(onClick={ query=code }) { Text("$code  ·  "+(desc?.title ?: Ui.browseCodes)) }
                                 }
                             }
                             if (result!=null && result.error.isBlank()) SaveReading(p,result)
                             if (p.vehicle.reading!=null) Small(p.vehicle.reading.title+"…")
                             Button(onClick={ TripService.instance?.readCodes() },enabled=p.vehicle.reading==null,
                                 modifier=Modifier.fillMaxWidth()) {
-                                Text(if (result==null) "Прочитать коды" else "Прочитать ещё раз")
+                                Text(if (result==null) Ui.readCodes else Ui.readAgain)
                             }
                         }
                     }
@@ -365,24 +367,24 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
         item(key="search") {
             OutlinedTextField(query,{ query=it.take(80) },singleLine=true,
                 modifier=Modifier.fillMaxWidth().padding(vertical=10.dp),
-                placeholder={ Text("Код или описание") },label={ Text("Поиск по справочнику") },
+                placeholder={ Text(Ui.codeOrDescription) },label={ Text(Ui.searchCodes) },
                 leadingIcon={ Icon(Icons.Default.Search,null) },trailingIcon=if (query.isEmpty()) null else ({
-                    IconButton(onClick={query=""; focus.clearFocus()}) { Icon(Icons.Default.Close,"Очистить поиск") }
+                    IconButton(onClick={query=""; focus.clearFocus()}) { Icon(Icons.Default.Close,Ui.clearSearch) }
                 }),shape=MaterialTheme.shapes.medium)
             when {
                 dictionary==null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                catalog==null -> TextButton(onClick={ retry++ }) { Text("Загрузить справочник ещё раз") }
+                catalog==null -> TextButton(onClick={ retry++ }) { Text(Ui.retryLoadingCodes) }
                 query.isBlank() -> {
                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        listOf("i-SHIFT","OBD-II","ABS","MICU","Приборы","Климат","RLS").forEach { s ->
+                        listOf("i-SHIFT","OBD-II","ABS","MICU",Ui.instruments,Ui.climate,"RLS").forEach { s ->
                             FilterChip(false,{query=s},{Text(s)})
                         }
                     }
-                    Small("Например, P19FF, P0301 или 11-01. У ABS Bosch и NK12 коды различаются. Сверь тип блока.")
-                    SectionTitle("Справочник i-SHIFT")
+                    Small(Ui.tryP19FfP0301Or1101)
+                    SectionTitle(Ui.iShiftCodes)
                 }
-                matches.isEmpty() -> Note("Совпадений нет. Проверь код и обозначение блока.")
-                else -> Small("В справочнике · ${matches.size}")
+                matches.isEmpty() -> Note(Ui.noMatchesCheckTheCodeAnd)
+                else -> Small(Ui.entries(matches.size))
             }
         }
         items(matches) { entry ->
@@ -393,11 +395,11 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                 }
                 Text(entry.title)
                 if (entry.system=="i-SHIFT") when (entry.code) {
-                    "P19FF" -> Small("HDS · коэффициенты трения 200–700")
-                    "P19FE" -> Small("HDS · точки контакта 1–3 в пределах 7–14 мм")
-                    "P19E7" -> Small("Проверь статус третьей точки в разделе адаптации.")
-                    "P0919" -> Small("Речь о нейтрали механизма переключения, N-Ref.")
-                    "P19E6","P2787" -> Small("Оценивается расчётная температура сцепления.")
+                    "P19FF" -> Small(Ui.hdsFrictionCoefficients200700)
+                    "P19FE" -> Small(Ui.hdsContactPoints13Within)
+                    "P19E7" -> Small(Ui.checkTheThirdPointInI)
+                    "P0919" -> Small(Ui.refersToTheGearSelectorS)
+                    "P19E6","P2787" -> Small(Ui.basedOnEstimatedClutchTemperature)
                     else -> Unit
                 }
             }
