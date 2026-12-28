@@ -16,6 +16,22 @@ async function run(browser) {
   }, value);
 
   await page.goto(pathToFileURL(process.argv[2]+'/index.html').href+'?lang=ru');
+  assert.ok(await page.isVisible('#study .study-link'));
+  await page.click('#en');
+  assert.ok(await page.isHidden('#study'));
+  await page.click('#ru');
+  await page.setViewportSize({width:320,height:800});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+  await page.click('#study .study-link');
+  await page.waitForSelector('#chapter option', {state:'attached'});
+  assert.equal(await count('#chapter option'),9);
+  assert.equal(await count('.plain .plain-tag'),24);
+  assert.equal(await count('section > .plain'),8);
+  await page.selectOption('#chapter','#thermal');
+  await page.waitForURL('**/research.html#thermal');
+  assert.ok(await page.locator('#thermal h2').evaluate(h=>h.getBoundingClientRect().top >= document.querySelector('nav').getBoundingClientRect().bottom));
+  await page.click('header .brand');
+  await page.setViewportSize({width:1366,height:850});
   await page.fill('#query','Симуляторы');
   await page.click('.entry[href="#guide/simulators"]');
   await page.click('article a[href="research.html#overview"]');

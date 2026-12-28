@@ -114,7 +114,7 @@ const FW_PROFILES = {
     badge: `<span class="badge-inline b-seen">${APP_DATA.live3160.length} живых точек из shifts.csv</span> <span class="badge-inline b-unk">unknown · нет .rwd</span>`,
     style: 'Консервативная городская настройка 2008 года — по записи <code>shifts.csv</code> переключает раньше порогов T2 у 3360: <code>1→2</code> на 19–26, <code>2→3</code> на 34–38, <code>3→4</code> на 48–50, <code>4→5</code> на 60–64, <code>5→6</code> на 76–81 км/ч, а торможение <code>3→2</code> только на 29 км/ч (против 37 в 3360).',
     diff: '<strong>Что изменилось после 3060:</strong> в ECU.mdb официально описана как <em>I-shift P0919</em> — фикс ложных ошибок и таймаутов положения нейтрали актуатора переключения (заменяет <code>L050</code> и <code>3060</code>).',
-    note: `<strong>На графике ниже наложены данные ${APP_DATA.live3160.length} реальных переключений с FK2 на 3160</strong> (кружки — повышения, ромбики — понижения) поверх сплошных линий финальной <code>RPJ-3360</code>!`
+    note: `<strong>На графике показаны данные ${APP_DATA.live3160.length} реальных переключений с FK2 на 3160</strong> (кружки — повышения, ромбики — понижения) поверх сплошных линий <code>RPJ-3360</code>.`
   },
   m2007_3260: {
     name: '28125-RPJ-3260 (2007 MY · Фев 2012 · AS Software)',
@@ -229,15 +229,15 @@ function renderShiftSection() {
   for (let s = 0; s <= 250; s += 25) {
     const x = xPos(s);
     out += `<line x1="${x}" y1="${pad.t}" x2="${x}" y2="${pad.t+ph}" stroke="var(--line)" stroke-width="1"/>`;
-    out += `<text x="${x}" y="${H-16}" fill="var(--muted)" font-size="12" text-anchor="middle">${s}</text>`;
+    out += `<text x="${x}" y="${H-16}" class="tick" fill="var(--muted)" font-size="12" text-anchor="middle">${s}</text>`;
   }
   for (let p = 0; p <= 100; p += 20) {
     const y = yPos(p);
     out += `<line x1="${pad.l}" y1="${y}" x2="${pad.l+pw}" y2="${y}" stroke="var(--line)" stroke-width="1"/>`;
-    out += `<text x="${pad.l-8}" y="${y+4}" fill="var(--muted)" font-size="12" text-anchor="end">${p}%</text>`;
+    out += `<text x="${pad.l-8}" y="${y+4}" class="tick" fill="var(--muted)" font-size="12" text-anchor="end">${p}%</text>`;
   }
-  out += `<text x="${pad.l+pw/2}" y="${H-2}" fill="var(--muted)" font-size="12" text-anchor="middle">Скорость (км/ч)</text>`;
-  out += `<text x="14" y="${pad.t+ph/2}" fill="var(--muted)" font-size="12" text-anchor="middle" transform="rotate(-90 14 ${pad.t+ph/2})">Педаль газа (%)</text>`;
+  out += `<text x="${pad.l+pw/2}" y="${H-2}" class="axis-title" fill="var(--muted)" font-size="12" text-anchor="middle">Скорость (км/ч)</text>`;
+  out += `<text x="14" y="${pad.t+ph/2}" class="axis-title" fill="var(--muted)" font-size="12" text-anchor="middle" transform="rotate(-90 14 ${pad.t+ph/2})">Педаль газа (%)</text>`;
 
   function poly(mObj, col, color, dashed) {
     const pts = mObj.y.map((yv, r) => `${xPos(mObj.grid[r][col]).toFixed(1)},${yPos(yv*100/255).toFixed(1)}`).join(' ');
@@ -465,15 +465,17 @@ function renderThermal() {
   for (let T = 0; T <= yMax; T += 100) {
     const y = yp(T);
     out += `<line x1="${pad.l}" y1="${y}" x2="${pad.l+pw}" y2="${y}" stroke="var(--line)"/>`;
-    out += `<text x="${pad.l-6}" y="${y+4}" fill="var(--muted)" font-size="12" text-anchor="end">${T}°</text>`;
+    out += `<text x="${pad.l-6}" y="${y+4}" class="tick" fill="var(--muted)" font-size="12" text-anchor="end">${T}°</text>`;
   }
   for (let t = 0; t <= totalSec; t += 10) {
-    out += `<text x="${xp(t)}" y="${H-12}" fill="var(--muted)" font-size="12" text-anchor="middle">${t}с</text>`;
+    out += `<text x="${xp(t)}" y="${H-12}" class="tick" fill="var(--muted)" font-size="12" text-anchor="middle">${t}с</text>`;
   }
 
   const pstr = pts.map(p => `${xp(p.t).toFixed(1)},${yp(p.T).toFixed(1)}`).join(' ');
   out += `<polyline fill="none" stroke="#195ca3" stroke-width="2.6" points="${pstr}"/>`;
   const last = pts[pts.length - 1];
+  document.getElementById('thermalSummary').textContent =
+    `Пробуксовка ${dur} с · Остывание 45 с · Пик ${maxT.toFixed(1)} °C · В конце ${last.T.toFixed(1)} °C`;
   out += `<text x="${xp(dur)+6}" y="${Math.max(pad.t+28, yp(maxT)-6)}" fill="var(--ink)" font-size="12" font-weight="700">Пик: ${maxT.toFixed(1)} °C</text>`;
   out += `<text x="${xp(last.t)-4}" y="${Math.min(pad.t+ph-6, yp(last.T)-8)}" fill="#195ca3" font-size="12" text-anchor="end">Конец: ${last.T.toFixed(1)} °C</text>`;
   svg.innerHTML = out;
@@ -679,13 +681,16 @@ renderDtcs();
 
 // Highlight the current chapter, including direct links into the study.
 const chapters = [...document.querySelectorAll('nav a')];
+const chapterMenu = document.getElementById('chapter');
+for (const link of chapters) chapterMenu.add(new Option(link.textContent, link.hash));
+chapterMenu.addEventListener('change', () => { location.hash = chapterMenu.value; });
 function highlightChapter() {
   const current = chapters.filter(a => document.querySelector(a.hash).getBoundingClientRect().top <= 115).pop() || chapters[0];
   if (current.hasAttribute('aria-current')) return;
   chapters.forEach(a => a.removeAttribute('aria-current'));
   current.setAttribute('aria-current', 'location');
-  const nav = current.parentElement;
-  nav.scrollLeft = current.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2;
+  chapterMenu.value = current.hash;
 }
 window.addEventListener('scroll', highlightChapter, {passive:true});
+window.addEventListener('resize', highlightChapter);
 highlightChapter();

@@ -41,8 +41,9 @@ function language() {
   query.placeholder=t('Search codes, parameters and guides','Поиск по кодам, параметрам и статьям');
   query.setAttribute('aria-label',query.placeholder);
   $('tabs').setAttribute('aria-label',t('Reference sections','Разделы справочника'));
+  $('study').hidden=!ru;
   $('hints').innerHTML=t('Try','Например')+' '+['i-SHIFT-P19E7','TCM_CLTMP','learning'].map(link).join(' ')+
-    ' <a class="pill" href="research.html" hreflang="ru">'+t('Simulators (RU)','Симуляторы i-SHIFT')+' →</a>';
+    t(' <a class="pill" href="research.html" hreflang="ru">Simulators (RU) →</a>','');
   for (const l of ['en','ru']) $(l).setAttribute('aria-pressed',String(l===document.documentElement.lang));
   $('notice').textContent='H-Shift '+data.tag+' · '+t('Independent project. Not affiliated with Honda.','Независимый проект. Не связан с Honda.');
   $('sources').textContent=t('Sources and limits','Источники и ограничения');

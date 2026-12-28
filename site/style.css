@@ -20,6 +20,22 @@ header{background:white;border-bottom:1px solid var(--line)}
 .hero{justify-content:space-between;gap:20px;margin:35px 0 24px}
 .intro{width:56%}
 .drawing{width:40%;height:auto}
+.study-banner,#overview{background:var(--ink);color:white;border-radius:16px}
+.study-banner:not([hidden]){display:flex;align-items:center;gap:22px;position:relative;padding:20px 26px;margin-bottom:12px}
+.study-banner p{margin:3px 0 0;color:#c9d9ea;font-size:.92rem}
+.study-link{font-size:clamp(1.22rem,2.1vw,1.6rem);font-weight:700;letter-spacing:-.025em;color:white}
+.study-link span{color:#ffa5c6}
+.study-link:after{content:"";position:absolute;inset:0;border-radius:16px}
+.study-shortcuts{margin-left:auto;display:flex;gap:10px;position:relative}
+.study-shortcuts a{color:white;font-size:.9rem;padding:11px 14px;font-weight:600;border:1px solid #70869a;border-radius:9px}
+.study-shortcuts a:hover{background:#29445e;text-decoration:none}
+@media(max-width:850px){
+ .study-shortcuts{display:none}
+ .study-banner:not([hidden]){margin:12px 0;padding:16px 18px}
+}
+@media(max-width:560px){
+ .study-banner p{font-size:.84rem;line-height:1.4}
+}
 .eyebrow{color:var(--accent);font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.1em}
 h1{margin:6px 0 24px;font-size:clamp(2.3rem,4vw,3.5rem);line-height:1.1;letter-spacing:-.045em}
 #search{padding:0 16px;border-radius:12px;background:white;border:1px solid #afc2d5;gap:12px;box-shadow:0 3px 7px #1d41600a;color:var(--muted)}
