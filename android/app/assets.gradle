@@ -59,12 +59,14 @@ tasks.register('tripAssets') {
             }
             // Supplemental readings use existing replies and do not change CSV columns.
             json.parse(diagnostics,'UTF-8').each { row ->
-                def (key,did,offset,mask,factor,unit,label) = row
-                def width = row.size()==8 ? row[7] : 1
+                def (key,did,offset,mask,factor,unit,label,width,states) = row
+                if (width == null) width = 1
                 assert width in [1,2]
-                def bit = mask != 255
-                w.write(['X',key,did,offset,width,mask,bit,false,factor,0,unit,label,
-                           bit ? '0:0:OFF|1:1:ON' : ''].join('\t') + '\n')
+                // Only single-bit masks are flags. The DTC count uses all seven low bits.
+                def bit = Integer.bitCount(mask) == 1
+                def values = states ? states.collect { it.join(':') }.join('|') :
+                             (bit ? '0:0:OFF|1:1:ON' : '')
+                w.write(['X',key,did,offset,width,mask,bit,false,factor,0,unit,label,values].join('\t') + '\n')
             }
         }
         new File(dest,'parking.tsv').withWriter('UTF-8') { w ->

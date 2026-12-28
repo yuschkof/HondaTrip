@@ -90,7 +90,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                     else -> Ui.storedObdIiCodes(p.faults.codes.size)
                 }
                 val powertrain=listOf(
-                    View.ENGINE to Ui.fuelMixtureMisfiresAndLoad,
+                    View.ENGINE to if (p.active && !p.honda) Ui.mixtureAndFuelTrims else Ui.engineSummary,
                     View.LEARNING to trained,
                     View.GEARS to if (p.shifts.isEmpty()) Ui.shiftTimesByGearPair else Ui.timingSamples(p.shifts.size),
                     View.ABS to Ui.wheelSpeedsFromTheTransmission
@@ -171,8 +171,15 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                         ParkingChecklist(checks,learning,p.learning,time)
                     }
                     View.ENGINE -> {
+                        val basic=p.active && !p.honda
+                        if (!basic) {
+                            SectionTitle(Ui.engineStatus)
+                            Measurement("Check Engine (MIL)",p,time,"FI_MILSTAT","")
+                            Measurement(Ui.engineDtcCount,p,time,"FI_NTRBCD","")
+                            Measurement(Ui.idleThrottleLearn,p,time,"FI_IDLBLC","",Ui.idleThrottleStates)
+                        }
                         SectionTitle(Ui.mixtureAndFuelTrims)
-                        if (p.active && !p.honda) readings(listOf("STFT_pct","LTFT_pct","load_pct","timing_deg"))
+                        if (basic) readings(listOf("STFT_pct","LTFT_pct","load_pct","timing_deg"))
                         else {
                             readings(listOf("FI_FSS","FI_LAMBDA","FI_KLAF","FI_KLAFAVE","FI_FC","FI_KNRTD"))
                             Small(Ui.aLambdaBelow1MeansRich)
@@ -186,10 +193,14 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                             readings(listOf("FI_VB","FI_ELOAD"))
                             Measurement(Ui.epsCurrent,p,time,"FI_IEPSLD",Ui.a)
                             Measurement(Ui.fanCommand,p,time,"FI_FANC","")
+                            Small(Ui.epsAndFanNote)
                             SectionTitle(Ui.oil)
-                            readings(listOf("FI_OILT","FI_CNDOLVL"))
+                            readings(listOf("FI_OILT","FI_CNDOLVL","FI_LOIL"))
                             Measurement(Ui.averageLevel,p,time,"FI_LOILREF",Ui.mm)
-                            Small(Ui.epsCurrentFanCommandAndAverage)
+                            Measurement(Ui.lowOilThreshold,p,time,"FI_LOILLO",Ui.mm)
+                            Small(Ui.oilLevelNote)
+                            readings(listOf("FI_EOP"))
+                            Measurement(Ui.vtecPressureVoltage,p,time,"FI_POIL_B",Ui.v)
                         }
                     }
                     View.ABS -> {

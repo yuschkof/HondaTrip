@@ -187,7 +187,7 @@
  ["FI_LIFT", "EGR Valve Position Sensor (EGR Vls)", "Position sensor feedback from the exhaust gas recirculation valve. Compare with the commanded valve opening."],
  ["FI_VTS", "VTEC Solenoid Valve", "The ECM opens the solenoid valve to change the actuation of engine valve timing and lift to improve performance. The change point depends on the engine load conditions."],
  ["FI_RVTS", "Solenoid Return Signal", "It indicates ON when the VTS circuit is normal and VTS is ON. When the circuit has a problem, it stays ON or OFF."],
- ["FI_EOP", "(Rocker Arm) Oil Pressure Sensor (B)", "This parameter display input voltage from rocker arm oil pressure sensor."],
+ ["FI_EOP", "VTEC oil pressure", "Oil pressure in the VTEC rocker arm circuit in kPa. FI_POIL_B gives the sensor voltage."],
  ["FI_OILT", "Engine Oil Temperature", "Oil temperature reported by the engine ECU. It can rise more slowly than coolant temperature."],
  ["FI_LOIL", "Engine Oil Level", "Oil level sensor reading in millimetres. It cannot be converted directly to litres."],
  ["FI_CNDOLVL", "Engine Oil Level Monitor Condition", "Indicates whether oil level monitoring is active."],

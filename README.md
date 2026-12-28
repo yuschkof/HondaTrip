@@ -41,7 +41,9 @@ H-Shift records engine and transmission readings on your phone. Mark a moment, r
 | An explanation of clutch learning | [Contact points](https://yuschkof.github.io/HondaTrip/?lang=en#guide/learning) and [stage-specific HDS checks](https://yuschkof.github.io/HondaTrip/?lang=en#guide/exceptions) |
 | A shift that felt slow | [What the sample rate can tell you](https://yuschkof.github.io/HondaTrip/?lang=en#guide/shifts) |
 
-The [bilingual reference](https://yuschkof.github.io/HondaTrip/?lang=en) includes 271 parameters, 2,264 fault entries and 12 guides. Lookups run in your browser. The catalog covers more modules than the app can query directly.
+On the FK2 with the R18A2 engine, **Analysis → Engine** shows the Check Engine light, engine DTC count, idle throttle learning and fan command. Compare the current and average oil levels with the low level threshold, or check VTEC oil pressure alongside the sensor voltage. These readings use existing replies and add no CSV columns.
+
+The [bilingual reference](https://yuschkof.github.io/HondaTrip/?lang=en) includes 276 parameters, 2,267 fault entries and 13 guides. Lookups run in your browser. The catalog covers more modules than the app can query directly.
 
 ## Connect your car
 

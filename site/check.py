@@ -13,7 +13,16 @@ html = (root/'index.html').read_text(encoding='utf-8')
 data = json.loads(html.split('id="data" type="application/json">')[1].split('</script>')[0])
 signals = {x['id']:x for x in data['signals']}
 codes = {x['id']:x for x in data['faults']}
-assert len(signals)>=271 and len(codes)>=2267
+assert len(signals)>=276 and len(codes)>=2267
+for key, did, offset, mask, factor, unit in [
+    ('FI_LOILLO','2666',8,255,0.5,'mm'),
+    ('FI_IDLBLC','2660',22,4,1,''),
+    ('FI_POIL_B','2612',31,255,5/255,'V'),
+    ('FI_MILSTAT','2660',6,128,1,''),
+    ('FI_NTRBCD','2660',6,127,1,'')
+]:
+    signal = signals[key]
+    assert signal['did']==did and signal['unit']==unit and signal['meta']==[offset,1,mask,factor,0], key
 assert signals['TCM_TPLONG']['low']==7 and signals['TCM_TPLONG']['high']==14
 assert signals['TCM_CLTMP']['did']=='2480'
 assert signals['TCM_FRCOEFGA']['high']==700

@@ -92,7 +92,7 @@ import androidx.compose.ui.unit.dp
             reading("FI_ELD","2661",Ui.eldSensorVoltage,Ui.v)
             reading("FI_IEPSLD","2661",Ui.epsCurrent,Ui.a,details=false)
             reading("FI_FANC","2661",Ui.fanCommand,details=false)
-            Small(Ui.steeringCurrentAndFanCommandAre)
+            Small(Ui.epsAndFanNote)
         }
         "climate" -> {
             val request=p.equipmentReading("FI_ACS","2610",time)

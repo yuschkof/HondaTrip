@@ -10,7 +10,7 @@ The page is static. Both languages and all search data ship in the HTML. There i
 | --- | --- | --- |
 | 241 FK2 signals | [Signal definitions](../profiles/signals.json) | Data offsets start after the group identifier and include the presence mask. Labels and help are paired by key. |
 | 11 generic sensors | [Decoder](../android/app/src/main/java/io/hondatrip/Decoder.kt) | Standard OBD-II PID names and units are mirrored in the builder. |
-| 19 additional fields | [Diagnostic signals](../profiles/diagnostic-signals.json) | 24D5 stores the last upshift duration for each gear pair in 10 ms steps. The oil level interpretation remains provisional. |
+| 24 additional fields | [Diagnostic signals](../profiles/diagnostic-signals.json) | 24D5 stores the last upshift duration for each gear pair in 10 ms steps. R18A2 readings include the fan command, average oil level, low level threshold, VTEC sensor voltage, idle throttle learning, MIL and engine DTC count. |
 | Fault entries | [English](../profiles/faults-en.json) · [Русский](../profiles/faults.json) | Same system and code must match in both locales. Catalog coverage exceeds live scan support. |
 | Research | [Bilingual articles](guide.json) | Original summaries of service logic, aggregate observations, and limits of the evidence. |
 | Interactive i-SHIFT study (RU) | [Template](research.html) · [Snapshot](research.json) · [Simulators](research.js) | Static RPJ and HDS analysis, indexed from both languages. The study has no connection to a vehicle. |

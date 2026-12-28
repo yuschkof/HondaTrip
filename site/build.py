@@ -38,7 +38,8 @@ def sensors():
                            unit=unit, did=did, meta=meta, low=low, high=high))
     if fields:
         raise ValueError(f'Missing help for {list(fields)}')
-    for key, did, offset, mask, factor, unit, label, *width in load('diagnostic-signals'):
+    for key, did, offset, mask, factor, unit, label, *options in load('diagnostic-signals'):
+        width = options[0] if options else 1
         if key.startswith('TCM_GRSFTTM'):
             en = f'Shift time {key[-2]} → {key[-1]}'
             info = ['Duration of the last upshift for this gear pair, in 0.01 s steps up to 2.55 s. '
@@ -53,7 +54,7 @@ def sensors():
             en, info = EXTRA[key]
         result.append(dict(id=key,group='i-SHIFT' if key.startswith('TCM_') else 'PGM-FI',
                            name=[en,label],body=info,unit=unit,did=did,
-                           meta=[offset,width[0] if width else 1,mask,factor,0],low=None,high=None))
+                           meta=[offset,width,mask,factor,0],low=None,high=None))
     return result
 
 OBD = {
@@ -71,8 +72,27 @@ OBD = {
 }
 EXTRA = {
     'FI_IEPSLD': ('Power steering current',['Electrical load from the steering assist motor.','Ток нагрузки электроусилителя руля.']),
-    'FI_FANC': ('Fan command',['Fan request from the ECU. It does not confirm rotation.','Запрос ЭБУ на включение вентилятора. Вращение по нему не проверить.']),
-    'FI_LOILREF': ('Mean oil level',['Provisional reading. Verify the level with the dipstick.','Предварительная интерпретация. Уровень проверяют щупом.']),
+    'FI_FANC': ('Fan command',[
+        'The engine ECU requests fan operation when this flag is on. The flag does not measure fan speed.',
+        'Включённый флаг означает, что ЭБУ двигателя запрашивает работу вентилятора. Скорость вращения по нему не определить.']),
+    'FI_LOILREF': ('Average oil level',[
+        'Average oil level in millimetres from the engine ECU. Compare with the current level (FI_LOIL) and low threshold (FI_LOILLO).',
+        'Средний уровень масла в миллиметрах по данным ЭБУ. Сравни с текущим уровнем (FI_LOIL) и нижним порогом (FI_LOILLO).']),
+    'FI_LOILLO': ('Low oil level threshold',[
+        'The engine ECU uses this threshold to detect low oil level. Like FI_LOIL and FI_LOILREF, it is measured in millimetres.',
+        'Порог, по которому ЭБУ определяет низкий уровень масла. Как и FI_LOIL и FI_LOILREF, он задан в миллиметрах.']),
+    'FI_IDLBLC': ('Idle throttle learning',[
+        'OK means the ECU has learned the throttle position at idle. NG means learning is incomplete.',
+        'OK означает, что ЭБУ запомнил положение дросселя на холостом ходу. При NG обучение не завершено.']),
+    'FI_POIL_B': ('VTEC oil pressure sensor voltage',[
+        'Output voltage of the VTEC rocker arm oil pressure sensor. FI_EOP gives the pressure in kPa.',
+        'Выходное напряжение датчика давления масла в контуре коромысел VTEC. Давление в кПа показывает FI_EOP.']),
+    'FI_MILSTAT': ('Check Engine light (MIL)',[
+        'The high bit of the engine diagnostic status byte indicates whether the Check Engine light is on.',
+        'Старший бит байта диагностики двигателя показывает, включён ли индикатор Check Engine.']),
+    'FI_NTRBCD': ('Engine DTC count',[
+        'The lower seven bits of the MIL status byte give the number of engine trouble codes (0–127). Read the codes separately to identify them.',
+        'Младшие семь бит байта состояния MIL содержат число кодов двигателя (0–127). Сами коды читаются отдельно.']),
     'FI_ACRPS': ('A/C pressure sensor voltage',['Sensor voltage, not pressure in bar.','Напряжение датчика давления кондиционера, в вольтах.'])
 }
 
