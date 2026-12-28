@@ -47,7 +47,8 @@ data class Panel(
     val testing: Boolean=false, val testMs: Long=0, val results: List<GroupResult> = emptyList(),
     val readingCodes: Boolean=false, val faults: FaultRead?=null, val shifts: List<ShiftTime> = emptyList(),
     val vehicle: VehicleState = VehicleState(), val notes: List<Long> = emptyList(),
-    val slipTrace: List<Point> = emptyList(), val source: String="", val end: SessionEnd?=null
+    val slipTrace: List<Point> = emptyList(), val source: String="", val end: SessionEnd?=null,
+    val learning: LearningSession=LearningSession()
 )
 
 // A paused replay keeps its samples across language changes.
@@ -92,6 +93,7 @@ class TripService : Service() {
     private val lastReply=mutableMapOf<String,Long>()
     private var pairMs: Long?=null
     private var monitor = ThermalMonitor()
+    private var learning=LearningMonitor()
     private val requestedTime=AtomicLong(-1)
     private val faultRequest=java.util.concurrent.atomic.AtomicBoolean()
     @Volatile private var vehicle: VehicleSession?=null
@@ -405,6 +407,7 @@ class TripService : Service() {
         lastReply.clear()
         pairMs=null
         monitor=ThermalMonitor()
+        learning=LearningMonitor()
         thermal=null
         errors=0
         error=""
@@ -455,6 +458,7 @@ class TripService : Service() {
             }
             total++
             thermal=monitor.accept(data.values,sampleTime)
+            if (replay) data.clearMissingLearningFields(values)
             for (group in data.groups) {
                 decoder.extraKeys(group).forEach { if (it !in data.values) values.remove(it) }
                 lastReply.put(group,sampleTime)?.let { intervals[group]=sampleTime-it }
@@ -473,6 +477,7 @@ class TripService : Service() {
                 }
             }
         }
+        learning.accept(values,sampleTime,s.data?.groups.orEmpty())
         if (!replay) publish()
     }
 
@@ -489,6 +494,7 @@ class TripService : Service() {
             failures.toMap(),paused,speed,honda,position,t,thermal,intervals.toMap(),pairMs,
             elapsedMs,durationMs,seeking,if (replay) (t-lastThermalTime).coerceAtLeast(0) else 0,
             marks,indexing,indexFailed,benchmark,test?.let { t-it.start } ?: 0,test?.results().orEmpty(),
-            faultRequest.get(),faults,shifts,vehicle?.snapshot() ?: VehicleState(),notes,trace,replayName)
+            faultRequest.get(),faults,shifts,vehicle?.snapshot() ?: VehicleState(),notes,trace,replayName,
+            learning=learning.session)
     }
 }

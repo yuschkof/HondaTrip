@@ -52,8 +52,7 @@ private enum class View(private val titleText: () -> String) {
     }
 }
 
-private val contacts=listOf("TCM_TPLONG","TCM_TPMEDIUM","TCM_TPSHORT")
-private val friction=listOf("TCM_FRCOEF1A","TCM_FRCOEF2A","TCM_FRCOEF3A","TCM_FRCOEFGA")
+private val friction=coefficients+"TCM_FRCOEFGA"
 private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR")
 
 @Composable internal fun AnalysisPage(decoder: Decoder,p: Panel,time: Long,sensors: Map<String,Sensor>,home: ()->Unit) {
@@ -151,19 +150,25 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                     View.ELECTRIC,View.CLIMATE,View.CRUISE ->
                         EquipmentPage(current.name.lowercase(),p,time) { key=it }
                     View.LEARNING -> {
+                        val learning=LearningReadings(p.values,time)
+                        val checks=learning.checks()
                         Text(trained,style=MaterialTheme.typography.titleMedium,color=blue)
+                        LearningTemperature(learning.clutch,checks)
                         contacts.forEachIndexed { i,id ->
                             val status=states[i]?.let(::sensorValue) ?: Ui.statusUnavailable
                             Measurement(Ui.learningPoint(i+1, listOf(Ui.longTerm,Ui.mediumTerm,Ui.shortTerm)[i]),
                                 p,time,id,Ui.mm,status) { key=id }
                         }
-                        Small(Ui.hdsReference714MmPer)
+                        Small(Ui.contactLimits)
                         SectionTitle(Ui.frictionCoefficients)
                         readings(friction)
+                        FrictionSummary(learning.friction(),p.learning)
+                        Small(Ui.torqueLearning)
                         Small(Ui.hdsReference200700TheseValues)
                         SectionTitle(Ui.howLearningWorks)
                         Text(Ui.theControlUnitStoresActuatorAnd)
                         Small(Ui.theseValuesAreSavedByThe)
+                        ParkingChecklist(checks,learning,p.learning,time)
                     }
                     View.ENGINE -> {
                         SectionTitle(Ui.mixtureAndFuelTrims)
@@ -203,6 +208,84 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
 
 @Composable private fun SectionTitle(title: String) {
     Text(title,Modifier.padding(top=10.dp),style=MaterialTheme.typography.titleMedium,color=blue)
+}
+
+@Composable private fun LearningTemperature(temp: Double?,checks: ParkingChecks) {
+    if (!checks.frozen && (temp==null || temp<240)) return
+    val messages=buildList {
+        if (checks.cool==false) add(Ui.adaptationPaused)
+        if (checks.boardOutside) add(Ui.boardPause)
+        if (temp!=null && temp>=300) {
+            if (temp>=400) add(Ui.criticalClutchOverheat)
+            add(Ui.clutchOverheat)
+            add(Ui.clutchCooling)
+        } else if (temp!=null && temp>=240) {
+            add(Ui.hotFade)
+            add(Ui.clutchHeatNote)
+        }
+    }
+    Note(messages.joinToString("\n"),problem=temp!=null && temp>=300)
+}
+
+@Composable private fun FrictionSummary(triple: Friction?,session: LearningSession) {
+    Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text(Ui.frictionSum(triple?.sum),color=if (triple!=null && triple.sum!=810) MaterialTheme.colorScheme.error else ink)
+            Text(Ui.frictionSpread(triple?.spread),color=if (triple!=null && triple.spread>90) MaterialTheme.colorScheme.error else ink)
+            HorizontalDivider()
+            Small(Ui.torqueSeen)
+            Text(torqueWindows.joinToString("    ") { (if (it in session.windows) "✓ " else "○ ")+it }+" "+Ui.nM,
+                style=MaterialTheme.typography.titleMedium)
+            session.frictionStep?.let { delta ->
+                Text(Ui.frictionStep+" · "+delta.joinToString(" / ") { if (it>0) "+$it" else "−${-it}" },color=blue)
+            }
+        }
+    }
+}
+
+@Composable private fun ParkingChecklist(checks: ParkingChecks,readings: LearningReadings,session: LearningSession,time: Long) {
+    SectionTitle(Ui.parkingCheck)
+    Small(Ui.parkingDisclaimer)
+    if (checks.stopped!=true) {
+        Small(Ui.parkingOnly)
+        return
+    }
+    val remaining=if (checks.ready) session.remaining(time) else null
+    Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text(when (remaining) {
+                null -> Ui.parkingWaiting
+                0L -> Ui.parkingElapsed
+                else -> replayClock(remaining+999)
+            },style=MaterialTheme.typography.titleMedium,color=blue)
+            if (remaining!=null) LinearProgressIndicator(
+                progress={ 1f-remaining.toFloat()/parkingDuration },modifier=Modifier.fillMaxWidth())
+            val conditions=listOf(
+                "0 "+Ui.kmH to checks.stopped, Ui.gear+" D/1" to checks.drive,
+                "${Ui.engine} · ECT ${fk2Heat.coolantReady}–${fk2Heat.coolantHigh} °C" to checks.warm,
+                Ui.clutch+" < 250 °C" to checks.cool, "A/C OFF" to checks.acOff,
+                Ui.brakePedalPressed to checks.brake
+            )
+            for ((label,met) in conditions) {
+                Text(when (met) { true -> "✓  "; false -> "×  "; null -> "—  " }+label,
+                    color=if (met==true) mint else muted)
+            }
+            if (checks.boardOutside) Small(Ui.boardPause)
+            Small(Ui.parkingReminder)
+            if (remaining!=null) {
+                HorizontalDivider()
+                Small(Ui.parkingChanges)
+                for (key in contacts.asReversed()) {
+                    val state=when (readings.pointChanged(session,key)) {
+                        true -> Ui.pointChanged
+                        false -> Ui.pointStable
+                        null -> "—"
+                    }
+                    Text(key.removePrefix("TCM_")+" · "+state)
+                }
+            }
+        }
+    }
 }
 
 @Composable private fun Measurement(title: String,p: Panel,time: Long,key: String,unit: String,
