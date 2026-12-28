@@ -193,13 +193,14 @@ import kotlin.math.*
     var engine by rememberSaveable { mutableStateOf(false) }
     var fuel by rememberSaveable { mutableStateOf(false) }
     var power by rememberSaveable { mutableStateOf(false) }
+    var misfires by rememberSaveable { mutableStateOf(false) }
     val warm=p.warmup(time)
     val showHeat=layout.any { it.visible && it.kind=="heat" }
     val rpm=p.rpmKey()
     @Composable fun Summary() {
         if (showHeat && warm.state==Heat.READY) ThermalCard(p,time,civic=true)
-        val volts=p.value(time,"FI_VB")
-        CivicRow(Ui.voltage,if (volts=="—") volts else Ui.voltageValue(volts),R.drawable.battery,power) { power=!power }
+        val volts=p.recent(time,"FI_VB")?.let { Ui.voltageValue(measurementValue("FI_VB",it.value)) }
+        CivicRow(Ui.voltage,volts ?: "—",R.drawable.battery,power) { power=!power }
         if (power) {
             Small(Ui.fromTheEngineControlUnit)
             Small(Ui.iShiftSupplyV(p.value(time,"TCM_VBAMT")))
@@ -250,8 +251,10 @@ import kotlin.math.*
                 }
                 if (block.kind=="") CustomCard(block,sensors,p,time)
                 if (index==summaryAfter) Summary()
-                if (block.kind=="misfires")
-                    Disclosure(Ui.misfiresCivicPanel,p.value(time,"FI_CMFIRE")) { MisfirePanel(p,time) }
+                if (block.kind=="misfires") {
+                    CivicRow(Ui.misfiresCivicPanel,p.value(time,"FI_CMFIRE"),R.drawable.signal,misfires) { misfires=!misfires }
+                    if (misfires) MisfirePanel(p,time)
+                }
             }
         }
         Column(Modifier.fillMaxWidth().padding(horizontal=20.dp)) {

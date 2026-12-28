@@ -12,6 +12,19 @@ class LanguageTest {
 
     @After fun restore() { english=false }
 
+    @Test fun engineReadingsUseLocalPrecisionAndThrottleStatus() {
+        assertEquals("14,0",measurementValue("FI_VB","14"))
+        assertEquals("13,9",measurementValue("FI_VB","13.85"))
+        assertEquals("Не готов",measurementValue("FI_IDLBLC","NG"))
+        assertEquals("OK",measurementValue("FI_IDLBLC","OK"))
+        assertEquals("NG",measurementValue("FI_DEXEC67S1","NG"))
+        assertEquals("Замкнутый контур",measurementValue("FI_FSS","CLOSED"))
+        english=true
+        assertEquals("14.0",measurementValue("FI_VB","14"))
+        assertEquals("NG",measurementValue("FI_IDLBLC","NG"))
+        assertEquals("OK",measurementValue("FI_IDLBLC","OK"))
+    }
+
     @Test fun endedSessionUsesCurrentLanguage() {
         val finished=Panel(count=42,end=SessionEnd.REPLAY_FINISHED)
         val stopped=Panel(end=SessionEnd.DISCONNECTED)

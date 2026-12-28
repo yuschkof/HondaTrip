@@ -9,6 +9,13 @@ internal fun displayNumber(raw: String): String {
     return value.setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString().replace('.', decimalSeparator)
 }
 
+internal fun measurementValue(key: String,raw: String) = when (key) {
+    "FI_VB" -> raw.toBigDecimalOrNull()?.setScale(1,RoundingMode.HALF_UP)
+        ?.toPlainString()?.replace('.',decimalSeparator) ?: raw
+    "FI_IDLBLC" -> if (raw=="NG") Ui.idleThrottleNotReady else raw
+    else -> sensorValue(raw)
+}
+
 internal fun sensorValue(raw: String) = when (raw) {
     "ON" -> Ui.on
     "OFF" -> Ui.off

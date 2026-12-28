@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.sp
 import java.math.BigDecimal
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun Playback(p: Panel) {
+@Composable fun Playback(p: Panel,analysisDetail: Boolean) {
     var preview by remember { mutableStateOf<Long?>(null) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var events by rememberSaveable { mutableStateOf(false) }
@@ -103,7 +103,7 @@ import java.math.BigDecimal
         TextButton(onClick={ TripService.instance?.speed=when(p.speed) { 1->2; 2->3; 3->4; 4->8; else->1 } },
             modifier=Modifier.semantics { contentDescription=Ui.playbackSpeed }) { Text("×${p.speed}") }
     }
-    val wide=!short && !compact && !p.recording && LocalConfiguration.current.screenHeightDp>=690
+    val wide=!analysisDetail && !short && !compact && !p.recording && LocalConfiguration.current.screenHeightDp>=690
     Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)) {
         if (wide) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -292,7 +292,7 @@ private fun addBookmark(context: android.content.Context) {
     }
 }
 
-private fun Panel.recent(t: Long,key: String)=values[key]?.takeIf {
+internal fun Panel.recent(t: Long,key: String)=values[key]?.takeIf {
     (if (paused) refreshed else t)-it.time in 0L until 4000L
 }
 

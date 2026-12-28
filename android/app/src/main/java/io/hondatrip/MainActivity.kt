@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
         var p by remember { mutableStateOf(TripService.panel) }
         var time by remember { mutableLongStateOf(now()) }
         var page by rememberSaveable { mutableIntStateOf(0) }
+        var analysisView by rememberSaveable { mutableStateOf<AnalysisView?>(null) }
         var recovered by remember { mutableStateOf(false) }
         var files by remember { mutableStateOf<List<File>?>(null) }
         var recoveryError by remember { mutableStateOf(false) }
@@ -230,7 +231,7 @@ class MainActivity : ComponentActivity() {
         Scaffold(containerColor=paper, bottomBar={
             if (!searching) Column(Modifier.background(sheet).navigationBarsPadding()) {
                 if (p.active && p.ready && (page!=4 || p.recording)) {
-                    if (p.replay) Playback(p)
+                    if (p.replay) Playback(p,analysisDetail=page==3 && analysisView!=null)
                     if (!p.replay || p.recording) RecordBar(p)
                 }
                 HorizontalDivider()
@@ -253,8 +254,7 @@ class MainActivity : ComponentActivity() {
                         IconButton(onClick={TripService.instance?.disconnect();page=if (p.source.endsWith(".csv")) 2 else 0}) {
                             Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack,Ui.endReplay)
                         }
-                    } else if (instruments) Icon(painterResource(R.drawable.civic_mark),null,Modifier.size(34.dp),tint=ink)
-                    else Image(painterResource(R.drawable.trip),null,Modifier.size(32.dp).clip(MaterialTheme.shapes.small))
+                    } else Icon(painterResource(R.drawable.civic_mark),null,Modifier.size(34.dp),tint=ink)
                     Text(if (iconsOnly && page!=4) destinations[page] else if (civic && p.replay) Ui.tripReplayMainActivity else "H-Shift",
                         Modifier.padding(start=8.dp).weight(1f),style=if (iconsOnly) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,color=ink)
                     if (civic && !p.replay && !iconsOnly) Small("Civic FK2  ")
@@ -287,7 +287,7 @@ class MainActivity : ComponentActivity() {
                         1 -> Sensors(decoder,p,time,honda)
                         4 -> SettingsPage(instruments,::switchPanel,mode,languageOverride(),pace,priority,honda,
                             {editor=true},{paceDialog=true},appearance,updates)
-                        3 -> AnalysisPage(decoder,p,time,lookup) { page=0 }
+                        3 -> AnalysisPage(decoder,p,time,lookup,analysisView,{ analysisView=it }) { page=0 }
                         2 -> Trips(files,p.active,library,decoder,{ file,ms -> start(file.name,resumeAt=ms) },{ save=it.name; export.launch(save) },
                             importing,importResult) { importTrips.launch(arrayOf("*/*")) }
                     }
@@ -320,12 +320,12 @@ class MainActivity : ComponentActivity() {
                 menu=devices.isNotEmpty()
             }
         }
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top=8.dp,bottom=24.dp),
-            verticalArrangement=Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top=8.dp,bottom=16.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)) {
             if (p.displayStatus.isNotEmpty() || p.error.isNotEmpty())
                 Note(listOf(p.displayStatus,p.error).filter { it.isNotEmpty() }.joinToString(" · "),p.error.isNotEmpty())
             if (p.results.isNotEmpty()) TestResults(p)
-            Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Text(Ui.connection,style=MaterialTheme.typography.headlineSmall,modifier=Modifier.padding(bottom=8.dp).semantics { heading() })
                 VehicleProfile(honda) { honda=it }
                 if (honda) {
@@ -399,7 +399,7 @@ class MainActivity : ComponentActivity() {
                         }
                 }
             }
-            Column(Modifier.padding(top=12.dp)) {
+            Column(Modifier.padding(top=8.dp)) {
                 Heading(Ui.withoutAnAdapter)
                 Spacer(Modifier.height(4.dp))
                 Small(Ui.sampleTripsFromACivicFk2)

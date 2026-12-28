@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private enum class View(private val titleText: () -> String) {
+internal enum class AnalysisView(private val titleText: () -> String) {
     CAR({ Ui.vehicle }), CODES({ Ui.faultCodes }), FREEZE({ Ui.freezeFrame }), REPORTS({ Ui.diagnosticHistory }),
     LEARNING({ Ui.iShiftLearning }), GEARS({ Ui.gearChanges }), ENGINE({ Ui.engine }),
     ABS({ Ui.absVsaBeta }), ELECTRIC({ Ui.electrical }), CLIMATE({ Ui.climate }), CRUISE({ Ui.cruiseControl }),
@@ -31,7 +31,7 @@ private enum class View(private val titleText: () -> String) {
     val title get() = titleText()
 }
 
-@Composable private fun MenuGroup(title: String, entries: List<Pair<View,String>>, select: (View)->Unit) {
+@Composable private fun MenuGroup(title: String, entries: List<Pair<AnalysisView,String>>, select: (AnalysisView)->Unit) {
     Text(title,Modifier.padding(start=2.dp,top=20.dp,bottom=8.dp),
         style=MaterialTheme.typography.titleMedium,color=blue)
     Surface(shape=MaterialTheme.shapes.large,color=sheet) {
@@ -55,11 +55,10 @@ private enum class View(private val titleText: () -> String) {
 private val friction=coefficients+"TCM_FRCOEFGA"
 private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR")
 
-@Composable internal fun AnalysisPage(decoder: Decoder,p: Panel,time: Long,sensors: Map<String,Sensor>,home: ()->Unit) {
-    var view by rememberSaveable { mutableStateOf<View?>(null) }
+@Composable internal fun AnalysisPage(decoder: Decoder,p: Panel,time: Long,sensors: Map<String,Sensor>,
+                                       current: AnalysisView?,select: (AnalysisView?)->Unit,home: ()->Unit) {
     var key by rememberSaveable { mutableStateOf("") }
-    val current=view
-    BackHandler(current!=null) { view=null }
+    BackHandler(current!=null) { select(null) }
     sensors[key]?.let { ParameterSheet(it,decoder.help[key],p,time) { key="" } }
     val states=contacts.indices.map { p.values["TCM_AMTCLTP${it+1}"]?.value }
     val count=states.count { it=="Learnt" }
@@ -90,29 +89,29 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                     else -> Ui.storedObdIiCodes(p.faults.codes.size)
                 }
                 val powertrain=listOf(
-                    View.ENGINE to if (p.active && !p.honda) Ui.mixtureAndFuelTrims else Ui.engineSummary,
-                    View.LEARNING to trained,
-                    View.GEARS to if (p.shifts.isEmpty()) Ui.shiftTimesByGearPair else Ui.timingSamples(p.shifts.size),
-                    View.ABS to Ui.wheelSpeedsFromTheTransmission
+                    AnalysisView.ENGINE to if (p.active && !p.honda) Ui.mixtureAndFuelTrims else Ui.engineSummary,
+                    AnalysisView.LEARNING to trained,
+                    AnalysisView.GEARS to if (p.shifts.isEmpty()) Ui.shiftTimesByGearPair else Ui.timingSamples(p.shifts.size),
+                    AnalysisView.ABS to Ui.wheelSpeedsFromTheTransmission
                 )
                 val equipment=listOf(
-                    View.ELECTRIC to Ui.powerLoadAndSteeringAssist,
-                    View.CLIMATE to Ui.airConditioningAndFans,
-                    View.CRUISE to Ui.controlsAndCancellationHistory,
-                    View.GUIDE to Ui.bodyInstrumentsRainAndLightSensor
+                    AnalysisView.ELECTRIC to Ui.powerLoadAndSteeringAssist,
+                    AnalysisView.CLIMATE to Ui.airConditioningAndFans,
+                    AnalysisView.CRUISE to Ui.controlsAndCancellationHistory,
+                    AnalysisView.GUIDE to Ui.bodyInstrumentsRainAndLightSensor
                 )
                 if (!p.replay) MenuGroup(Ui.vehicleChecks,listOf(
-                    View.CAR to car,
-                    View.CODES to codes,
-                    View.FREEZE to (vehicle.freeze?.code ?: Ui.conditionsWhenAFaultOccurred),
-                    View.REPORTS to Ui.hdsReportsAndObdIiResults
-                )) { view=it }
-                MenuGroup(Ui.powertrainAndChassis,powertrain) { view=it }
-                MenuGroup(Ui.equipment,equipment) { view=it }
+                    AnalysisView.CAR to car,
+                    AnalysisView.CODES to codes,
+                    AnalysisView.FREEZE to (vehicle.freeze?.code ?: Ui.conditionsWhenAFaultOccurred),
+                    AnalysisView.REPORTS to Ui.hdsReportsAndObdIiResults
+                )) { select(it) }
+                MenuGroup(Ui.powertrainAndChassis,powertrain) { select(it) }
+                MenuGroup(Ui.equipment,equipment) { select(it) }
                 if (p.replay) MenuGroup(Ui.reference,listOf(
-                    View.CODES to Ui.searchByCodeOrDescription,
-                    View.REPORTS to Ui.checksOutsideTripRecording
-                )) { view=it }
+                    AnalysisView.CODES to Ui.searchByCodeOrDescription,
+                    AnalysisView.REPORTS to Ui.checksOutsideTripRecording
+                )) { select(it) }
                 if (!p.active) {
                     Spacer(Modifier.height(16.dp))
                     Small(Ui.connectAnAdapterOrOpenAn)
@@ -123,18 +122,18 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
         return
     }
     Row(verticalAlignment=Alignment.CenterVertically) {
-        IconButton(onClick={ view=null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack,Ui.backToDiagnostics) }
+        IconButton(onClick={ select(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack,Ui.backToDiagnostics) }
         Heading(current.title)
     }
     pages.SaveableStateProvider(current.name) {
         when (current) {
-            View.CODES -> FaultPage(p)
-            View.GEARS -> ShiftPage(p)
-            View.CAR,View.FREEZE -> VehiclePage(p,current==View.FREEZE,home) { view=View.REPORTS }
-            View.REPORTS -> HdsReportsPage()
+            AnalysisView.CODES -> FaultPage(p)
+            AnalysisView.GEARS -> ShiftPage(p)
+            AnalysisView.CAR,AnalysisView.FREEZE -> VehiclePage(p,current==AnalysisView.FREEZE,home) { select(AnalysisView.REPORTS) }
+            AnalysisView.REPORTS -> HdsReportsPage()
             else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=20.dp),
                 verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                if (current==View.GUIDE) {
+                if (current==AnalysisView.GUIDE) {
                     EquipmentIndex()
                     return@Column
                 }
@@ -147,9 +146,9 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                     }
                 }
                 when(current) {
-                    View.ELECTRIC,View.CLIMATE,View.CRUISE ->
+                    AnalysisView.ELECTRIC,AnalysisView.CLIMATE,AnalysisView.CRUISE ->
                         EquipmentPage(current.name.lowercase(),p,time) { key=it }
-                    View.LEARNING -> {
+                    AnalysisView.LEARNING -> {
                         val learning=LearningReadings(p.values,time)
                         val checks=learning.checks()
                         Text(trained,style=MaterialTheme.typography.titleMedium,color=blue)
@@ -170,7 +169,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                         Small(Ui.theseValuesAreSavedByThe)
                         ParkingChecklist(checks,learning,p.learning,time)
                     }
-                    View.ENGINE -> {
+                    AnalysisView.ENGINE -> {
                         val basic=p.active && !p.honda
                         if (!basic) {
                             SectionTitle(Ui.engineStatus)
@@ -203,12 +202,12 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                             Measurement(Ui.vtecPressureVoltage,p,time,"FI_POIL_B",Ui.v)
                         }
                     }
-                    View.ABS -> {
+                    AnalysisView.ABS -> {
                         Text(Ui.dataViaIShift,style=MaterialTheme.typography.titleMedium,color=blue)
                         Small(Ui.theseSignalsComeFromTheTransmission)
                         WheelGrid(p,time)
                         readings(listOf("TCM_ABSACT","TCM_VSAACT","TCM_AMTFTBRK","TCM_HNDBRK"))
-                        TextButton(onClick={ view=View.CODES }) { Text(Ui.codeLookup) }
+                        TextButton(onClick={ select(AnalysisView.CODES) }) { Text(Ui.codeLookup) }
                     }
                     else -> Unit
                 }
@@ -274,7 +273,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
             val conditions=listOf(
                 "0 "+Ui.kmH to checks.stopped, Ui.gear+" D/1" to checks.drive,
                 "${Ui.engine} · ECT ${fk2Heat.coolantReady}–${fk2Heat.coolantHigh} °C" to checks.warm,
-                Ui.clutch+" < 250 °C" to checks.cool, "A/C OFF" to checks.acOff,
+                Ui.clutch+" < 250 °C" to checks.cool, Ui.airConditioningOff to checks.acOff,
                 Ui.brakePedalPressed to checks.brake
             )
             for ((label,met) in conditions) {
@@ -304,10 +303,10 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
     val value=p.values[key]
     val age=value?.let { (time-it.time).coerceAtLeast(0) }
     val stale=age!=null && age>=4000
-    val label=value?.let { sensorValue(it.value)+(if (unit.isBlank()) "" else " $unit") } ?: "—"
+    val label=value?.let { measurementValue(key,it.value)+(if (unit.isBlank()) "" else " $unit") } ?: "—"
     Column(Modifier.fillMaxWidth().then(if (open!=null) Modifier.clickable(onClick=open) else Modifier)
         .heightIn(min=48.dp),verticalArrangement=Arrangement.Center) {
-        val stacked=compactText() || label.length>13
+        val stacked=compactText() || (key!="FI_FSS" && label.length>13)
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             Text(title,Modifier.weight(1f))
             if (!stacked) Text(label,style=MaterialTheme.typography.titleMedium,color=if (stale) muted else ink)
