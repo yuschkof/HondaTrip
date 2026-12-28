@@ -21,11 +21,12 @@
 </p>
 
 <p align="center">
-  <a href="docs/screenshots/ru-connect.png"><img width="31%" src="docs/screenshots/ru-connect.png" alt="Подключение и встроенные поездки"></a>
-  <a href="docs/screenshots/ru-read.png"><img width="31%" src="docs/screenshots/ru-read.png" alt="Заданное и фактическое положение сцепления"></a>
-  <a href="docs/screenshots/ru-learning.png"><img width="31%" src="docs/screenshots/ru-learning.png" alt="Точки контакта и коэффициенты трения"></a>
+  <a href="docs/screenshots/ru-civic.png"><img width="23%" src="docs/screenshots/ru-civic.png" alt="Панель Civic во время записи с тестовыми показаниями датчиков"></a>
+  <a href="docs/screenshots/ru-connect.png"><img width="23%" src="docs/screenshots/ru-connect.png" alt="Подключение и встроенные поездки"></a>
+  <a href="docs/screenshots/ru-read.png"><img width="23%" src="docs/screenshots/ru-read.png" alt="Заданное и фактическое положение сцепления"></a>
+  <a href="docs/screenshots/ru-learning.png"><img width="23%" src="docs/screenshots/ru-learning.png" alt="Точки контакта и коэффициенты трения"></a>
 </p>
-<p align="center"><sub>H-Shift 1.5.0 · Экран Pixel 9 · Встроенная запись, тёмная тема</sub></p>
+<p align="center"><sub>H-Shift 1.5.0 · Эмулятор Pixel 9 · На панели Civic идёт запись тестовых данных</sub></p>
 
 ## С чего начать
 

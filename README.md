@@ -21,11 +21,12 @@
 </p>
 
 <p align="center">
-  <a href="docs/screenshots/en-connect.png"><img width="31%" src="docs/screenshots/en-connect.png" alt="ELM327 connection and demo drives"></a>
-  <a href="docs/screenshots/en-read.png"><img width="31%" src="docs/screenshots/en-read.png" alt="Requested and actual clutch position during replay"></a>
-  <a href="docs/screenshots/en-learning.png"><img width="31%" src="docs/screenshots/en-learning.png" alt="Learned contact points and friction coefficients"></a>
+  <a href="docs/screenshots/en-civic.png"><img width="23%" src="docs/screenshots/en-civic.png" alt="Civic dashboard during recording with simulated sensor readings"></a>
+  <a href="docs/screenshots/en-connect.png"><img width="23%" src="docs/screenshots/en-connect.png" alt="ELM327 connection and demo drives"></a>
+  <a href="docs/screenshots/en-read.png"><img width="23%" src="docs/screenshots/en-read.png" alt="Requested and actual clutch position during replay"></a>
+  <a href="docs/screenshots/en-learning.png"><img width="23%" src="docs/screenshots/en-learning.png" alt="Learned contact points and friction coefficients"></a>
 </p>
-<p align="center"><sub>H-Shift 1.5.0 · Pixel 9 display profile · Built-in demo, light theme</sub></p>
+<p align="center"><sub>H-Shift 1.5.0 · Pixel 9 emulator · Civic dashboard recording simulated data</sub></p>
 
 ## Take a demo drive
 
