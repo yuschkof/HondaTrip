@@ -280,7 +280,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
         }
         item {
             Spacer(Modifier.height(14.dp))
-            Small(Ui.estimatedShiftTimesOnlyChangesBetween)
+            Small(Ui.shiftTimingNote)
             if (!p.indexing && events.isEmpty()) Note(Ui.noTimingChangesChooseAnFk2)
             if (events.isNotEmpty()) {
                 SectionTitle(if (pair==0) Ui.timingUpdates else Ui.updates(pair, pair+1))

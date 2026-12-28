@@ -195,7 +195,7 @@ import kotlin.math.*
     var power by rememberSaveable { mutableStateOf(false) }
     val warm=p.warmup(time)
     val showHeat=layout.any { it.visible && it.kind=="heat" }
-    val rpm=listOf("FI_NE","ECM_rpm","TCM_NEW").maxByOrNull { p.values[it]?.time ?: Long.MIN_VALUE } ?: "ECM_rpm"
+    val rpm=p.rpmKey()
     @Composable fun Summary() {
         if (showHeat && warm.state==Heat.READY) ThermalCard(p,time,civic=true)
         val volts=p.value(time,"FI_VB")
@@ -211,6 +211,7 @@ import kotlin.math.*
             ThermalCard(p,time)
         }
         if (p.issues>0) Note(Ui.communicationErrors(p.issues, p.error),true)
+        IShiftWarnings(p,time)
         val blocks=layout.filter { it.visible && it.kind!="heat" }
         val summaryAfter=blocks.indexOfFirst { it.kind=="engine" }.coerceAtLeast(0)
         for ((index,block) in blocks.withIndex()) {

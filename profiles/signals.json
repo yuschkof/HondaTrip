@@ -121,7 +121,7 @@
   "signed": false,
   "factor": 0.01,
   "add": 0,
-  "unit": "°",
+  "unit": "%",
   "label": "Датчик положения педали акселератора",
   "states": [],
   "info": ""

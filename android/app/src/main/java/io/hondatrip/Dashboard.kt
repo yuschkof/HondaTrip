@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.math.BigDecimal
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun Playback(p: Panel) {
@@ -291,8 +292,12 @@ private fun addBookmark(context: android.content.Context) {
     }
 }
 
+private fun Panel.recent(t: Long,key: String)=values[key]?.takeIf {
+    (if (paused) refreshed else t)-it.time in 0L until 4000L
+}
+
 internal fun Panel.value(t: Long,vararg keys: String): String {
-    val s=keys.firstNotNullOfOrNull { values[it]?.takeIf { m -> (if (paused) refreshed else t)-m.time<4000 }?.value } ?: return "—"
+    val s=keys.firstNotNullOfOrNull { recent(t,it)?.value } ?: return "—"
     return if (s=="transition") Ui.shifting else displayNumber(s)
 }
 
@@ -384,7 +389,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.dashes() =
     val engine=p.values.any { (key,m) ->
         (key.startsWith("FI_") || obd.values.any { it.key==key }) && (if (p.paused) p.refreshed else time)-m.time<4000
     }
-    val rpm=listOf("FI_NE","ECM_rpm","TCM_NEW").maxByOrNull { p.values[it]?.time ?: Long.MIN_VALUE } ?: "ECM_rpm"
+    val rpm=p.rpmKey()
     if (layout.any { it.kind=="heat" && it.visible } && !p.testing && !compactText() &&
         LocalConfiguration.current.screenHeightDp>=650 && p.ready) ThermalCard(p,time)
     Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -413,6 +418,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.dashes() =
         if (!p.replay && p.honda && p.ready && !robot && engine && p.values.keys.none { it.startsWith("TCM_") })
             Note(Ui.onlyEngineDataIsAvailableYou)
         if (p.issues>0) Note(Ui.errors(p.issues, p.error),true)
+        IShiftWarnings(p,time)
         for (block in layout.filter { it.visible }) when (block.kind) {
             "" -> CustomCard(block,sensors,p,time)
             "heat" -> if (compactText() || LocalConfiguration.current.screenHeightDp<650 || !p.ready) ThermalCard(p,time)
@@ -460,13 +466,43 @@ internal fun Modifier.disclosure(expanded: Boolean, action: ()->Unit) =
     if (open) content()
 }
 
-internal fun Panel.delta(t: Long): String {
-    val cmd=values["TCM_CLTPOSRQ"] ?: return "—"
-    val actual=values["TCM_CLTPOSACT"] ?: return "—"
-    if (cmd.time!=actual.time || t-cmd.time !in 0L until 4000L) return "—"
-    val a=cmd.value.toDoubleOrNull() ?: return "—"
-    val b=actual.value.toDoubleOrNull() ?: return "—"
-    return Ui.millimetres.format(uiLocale,kotlin.math.abs(a-b))
+internal fun Panel.rpmKey()=listOf("FI_NE","ECM_rpm","TCM_NEW").maxBy { values[it]?.time ?: Long.MIN_VALUE }
+
+private fun Panel.actuatorDelta(t: Long): BigDecimal? {
+    val cmd=recent(t,"TCM_CLTPOSRQ") ?: return null
+    val actual=values["TCM_CLTPOSACT"] ?: return null
+    if (cmd.time!=actual.time) return null
+    val a=cmd.value.toBigDecimalOrNull() ?: return null
+    val b=actual.value.toBigDecimalOrNull() ?: return null
+    return (a-b).abs()
+}
+
+internal fun Panel.delta(t: Long)=actuatorDelta(t)?.let { Ui.millimetres.format(uiLocale,it) } ?: "—"
+
+internal fun Panel.iShiftWarnings(t: Long): List<String> = buildList {
+    recent(t,"TCM_CLTMP")?.value?.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { temp ->
+        when {
+            temp>=400 -> add(Ui.criticalClutchOverheat)
+            temp>=300 -> add(Ui.clutchOverheat)
+            temp>=250 -> add(Ui.adaptationPaused)
+            temp>=240 -> add(Ui.hotFade)
+        }
+    }
+    val delta=actuatorDelta(t)
+    if (delta!=null && delta>BigDecimal("0.50")) add(Ui.actuatorMismatch)
+    val supply=recent(t,"TCM_VBAMT") ?: return@buildList
+    val volts=supply.value.toBigDecimalOrNull() ?: return@buildList
+    val rpm=recent(t,rpmKey())?.value?.toDoubleOrNull()
+    if (volts<12.toBigDecimal() && rpm!=null && rpm.isFinite() && rpm>=fk2Heat.runningRpm) add(Ui.lowTcmSupply)
+    val engine=recent(t,"FI_VB") ?: return@buildList
+    if (kotlin.math.abs(engine.time-supply.time)>500L) return@buildList
+    val engineVolts=engine.value.toBigDecimalOrNull() ?: return@buildList
+    if (engineVolts-volts>BigDecimal.ONE) add(Ui.tcmVoltageDrop)
+}
+
+@Composable internal fun IShiftWarnings(p: Panel,time: Long) {
+    val warnings=p.iShiftWarnings(time)
+    if (warnings.isNotEmpty()) Note(warnings.joinToString("\n"),problem=true)
 }
 
 @Composable internal fun Clutch(p: Panel,time: Long) {
@@ -521,7 +557,7 @@ internal fun Panel.delta(t: Long): String {
         Metric(Ui.torque,v("TCM_TRQACT"),Ui.nM)
         Metric(Ui.tcmSupply,v("TCM_VBAMT"),Ui.v)
     }
-    MetricLine(Ui.pedalViaTcm,v("TCM_APSAMT"),"°")
+    MetricLine(Ui.pedalViaTcm,v("TCM_APSAMT"),"%")
 }
 
 @Composable private fun TemperatureTrend(trend: ClutchTrend) {
