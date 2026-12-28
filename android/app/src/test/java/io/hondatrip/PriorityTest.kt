@@ -93,7 +93,7 @@ class PriorityTest {
                     val cmd=String(b).trim()
                     sent+=cmd
                     reply=when(cmd) {
-                        "ATMA" -> "123 01 02\r18 DA F1 10 01 02\rSTOPPED\r>"
+                        "ATMA" -> "17c AA BB\r123 01 02\r18 DA F1 10 01 02\rSTOPPED\r>"
                         "ATCSM1" -> if (silent) "OK\r>" else "?\r>"
                         else -> "OK\r>"
                     }.toByteArray()
@@ -103,7 +103,12 @@ class PriorityTest {
         }
         assertThrows(IllegalArgumentException::class.java) { check(false) }
         assertFalse("ATMA" in sent)
-        assertTrue(check(true).contains("кадров 4"))
+        val report=check(true)
+        assertTrue(report.contains("кадров 6 · ID 3"))
+        assertTrue(report.contains("Civic FK2"))
+        assertTrue(report.contains("17C ×2 · PGM-FI"))
+        assertTrue(report.endsWith("123 ×2\n18DAF110 ×2"))
+        assertFalse(report.contains("AA BB"))
         assertEquals("ATZ ATE0 ATL0 ATH1 ATS1 ATCAF0 ATCFC0 ATTP6 ATCSM1 ATMA ATTP7 ATCSM1 ATMA",sent.joinToString(" "))
     }
 }

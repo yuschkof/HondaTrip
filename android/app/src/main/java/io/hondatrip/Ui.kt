@@ -158,11 +158,50 @@ internal object Ui {
     val iShiftCodes get() = if (english) "i-SHIFT codes" else "Справочник i-SHIFT"
     val noMatchesCheckTheCodeAnd get() = if (english) "No matches. Check the code and module name." else "Совпадений нет. Проверь код и обозначение блока."
     fun entries(v1: Any?) = if (english) "Entries · $v1" else "В справочнике · $v1"
-    val hdsFrictionCoefficients200700 get() = if (english) "HDS · friction coefficients 200–700" else "HDS · коэффициенты трения 200–700"
-    val hdsContactPoints13Within get() = if (english) "HDS · contact points 1–3 within 7–14 mm" else "HDS · точки контакта 1–3 в пределах 7–14 мм"
-    val checkTheThirdPointInI get() = if (english) "Check the third point in i-SHIFT learning." else "Проверь статус третьей точки в разделе адаптации."
-    val refersToTheGearSelectorS get() = if (english) "Refers to the gear selector’s neutral reference, N-Ref." else "Речь о нейтрали механизма переключения, N-Ref."
-    val basedOnEstimatedClutchTemperature get() = if (english) "Based on estimated clutch temperature." else "Оценивается расчётная температура сцепления."
+
+    // HDS i-SHIFT help and RPJ-3360 thresholds. OBD-II can have the same code.
+    fun faultHint(entry: Fault): String? {
+        if (entry.system!="i-SHIFT") return null
+        return when (entry.code) {
+            "P0504" -> if (english) "A brake light switch signal fault disables manual mode M."
+                else "При сбое сигнала выключателя стоп-сигналов отключается ручной режим M."
+            "P0780" -> if (english) "More than 3 consecutive attempts failed. The sleeve reached the synchroniser without engaging the gear."
+                else "Более 3 неудачных попыток подряд. Муфта доходит до синхронизатора, но передача не включается."
+            "P0810" -> if (english) "Clutch position differs from the target by > 0.50 mm. Check TCM_VBAMT supply voltage, the actuator and motor brushes."
+                else "Положение сцепления отличается от заданного более чем на 0,50 мм. Проверь питание TCM_VBAMT, привод и щётки мотора."
+            "P0909" -> if (english) "Learned neutral width is outside 15.5–21.0 mm. Only the transmission warning light comes on."
+                else "Ширина нейтрали при обучении вышла за пределы 15,5–21,0 мм. Включается только индикатор неисправности коробки."
+            "P0919" -> if (english) "Refers to the gear selector’s neutral reference, N-Ref."
+                else "Речь о нейтрали механизма переключения, N-Ref."
+            "P19E6","P2787" -> if (english) "Based on estimated clutch temperature."
+                else "Оценивается расчётная температура сцепления."
+            "P19E7" -> if (english) "Check the third point in i-SHIFT learning."
+                else "Проверь статус третьей точки в разделе адаптации."
+            "P19FB" -> if (english) "Clutch contact points are unlearned. The starter remains enabled. Only very low speed is possible."
+                else "Обучение точек контакта сцепления не завершено. Стартёр не заблокирован. Движение возможно только на очень малой скорости."
+            "P19FC" -> if (english) "The TCM blocks the starter until gear fork end position learning is complete."
+                else "TCM блокирует стартёр, пока не завершено обучение упоров вилок переключения передач."
+            "P19FD" -> if (english) "Learned fork end positions are outside factory limits. Check both shift and select travel."
+                else "При обучении упоры вилок оказались за пределами заводских допусков. Проверь ход механизма выбора и переключения передач."
+            "P19FE" -> if (english) "HDS · contact points 1–3 within 7–14 mm"
+                else "HDS · точки контакта 1–3 в пределах 7–14 мм"
+            "P19FF" -> if (english) "HDS · friction coefficients 200–700"
+                else "HDS · коэффициенты трения 200–700"
+            "P2785" -> if (english) "Protection starts when the clutch motor exceeds 165 °C or the TCM board exceeds 103 °C. Above 195 °C or 118 °C respectively, 6th gear is disabled."
+                else "Защита включается при нагреве мотора сцепления выше 165 °C или платы TCM выше 103 °C. При температуре мотора выше 195 °C или платы выше 118 °C отключается 6-я передача."
+            "P2786" -> if (english) "Calculated shift/select motor power (I²·R) exceeds 3000 W or 2000 W over the respective time window. The TCM holds the current gear."
+                else "Расчётная мощность моторов переключения и выбора (I²·R) выше 3000 Вт или 2000 Вт в зависимости от интервала расчёта. TCM удерживает текущую передачу."
+            "U1403","U1404" -> if (english) "If ABS/VSA reports a fault, the TCM disables automatic downshifts during braking."
+                else "Если ABS/VSA сообщает о неисправности, TCM отключает автоматические понижения передач при торможении."
+            "U0103" -> selectorFailSafe
+            "U0404" -> if (english) "An A/M switch fault only prevents mode changes. For other selector errors, $selectorFailSafe"
+                else "При сбое переключателя A/M недоступна только смена режима. При других ошибках селектора $selectorFailSafe"
+            else -> null
+        }
+    }
+
+    private val selectorFailSafe get() = if (english) "TCM holds the current gear above 5 km/h and shifts to N below 5 km/h."
+        else "TCM удерживает текущую передачу выше 5 км/ч и переходит в N ниже 5 км/ч."
 
     // Appearance
     val systemDefault get() = if (english) "System default" else "Как на устройстве"
@@ -191,7 +230,19 @@ internal object Ui {
     fun listeningToBitCanUpTo(v1: Any?) = if (english) "Listening to $v1-bit CAN · up to 4 s" else "Слушаем CAN · $v1 бит · до 4 с"
     val adapterCouldnTMonitorCan get() = if (english) "Adapter couldn’t monitor CAN" else "Адаптер не смог прослушать CAN"
     val noCanFramesReceivedCheckIgnition get() = if (english) "No CAN frames received. Check ignition and ELM monitoring support." else "Кадров CAN не получено. Проверь зажигание и поддержку мониторинга ELM."
-    fun canFramesIdsNNsignalDefinitions(v1: Any?, v2: Any?, v3: Any?) = if (english) "CAN · $v1 frames · $v2 IDs\n$v3\nSignal definitions unknown." else "CAN · кадров $v1 · ID $v2\n$v3\nНазначение сигналов не определено."
+    fun canSummary(frames: Int,ids: Int) = if (english) "CAN · $frames frames · $ids IDs" else "CAN · кадров $frames · ID $ids"
+    val fk2CanReference get() = if (english) "Reference labels for Civic FK2 i-SHIFT F-CAN" else "Справочные подписи F-CAN Civic FK2 i-SHIFT"
+    fun fk2CanLabel(id: String): String? = when (id) {
+        "0D0" -> if (english) "ABS/VSA · wheel speeds" else "ABS/VSA · скорости колёс"
+        "13A" -> if (english) "PGM-FI · idle" else "PGM-FI · холостой ход"
+        "164" -> if (english) "BCM · body electronics" else "BCM · кузовная электроника"
+        "17C" -> if (english) "PGM-FI · RPM, accelerator, brake" else "PGM-FI · обороты, газ, тормоз"
+        "19E" -> if (english) "TCM → PGM-FI · torque" else "TCM → PGM-FI · момент"
+        "1A0" -> if (english) "Selector and paddles" else "Селектор и лепестки"
+        "1A2" -> if (english) "TCM → cluster · gear, A/M" else "TCM → приборы · передача, A/M"
+        "324" -> if (english) "PGM-FI · coolant and intake air temperatures" else "PGM-FI · температура ОЖ и воздуха на впуске"
+        else -> null
+    }
     val nbufferOverflowPartialSample get() = if (english) "\nBuffer overflow. Partial sample." else "\nПереполнение буфера. Выборка неполная."
     fun nunrecognisedLines(v1: Any?) = if (english) "\nUnrecognised lines · $v1" else "\nНераспознанных строк — $v1"
 

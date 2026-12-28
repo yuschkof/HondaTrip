@@ -477,14 +477,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                     Small(entry.system)
                 }
                 Text(entry.title)
-                if (entry.system=="i-SHIFT") when (entry.code) {
-                    "P19FF" -> Small(Ui.hdsFrictionCoefficients200700)
-                    "P19FE" -> Small(Ui.hdsContactPoints13Within)
-                    "P19E7" -> Small(Ui.checkTheThirdPointInI)
-                    "P0919" -> Small(Ui.refersToTheGearSelectorS)
-                    "P19E6","P2787" -> Small(Ui.basedOnEstimatedClutchTemperature)
-                    else -> Unit
-                }
+                Ui.faultHint(entry)?.let { Small(it) }
             }
             HorizontalDivider()
         }

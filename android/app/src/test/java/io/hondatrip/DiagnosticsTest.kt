@@ -64,7 +64,7 @@ class DiagnosticsTest {
         assertEquals(7.0,tp.min!!,0.0)
         assertEquals(14.0,tp.max!!,0.0)
         val faults=faultCatalog(File(assets,"faults.tsv").inputStream())
-        assertEquals(61,faults.count { it.system=="i-SHIFT" })
+        assertEquals(64,faults.count { it.system=="i-SHIFT" })
         assertEquals(2,faults.count { it.code=="P0919" })
         assertTrue(faults.any { it.system=="ABS NK12" && it.code=="11-13" })
         assertEquals(46,faults.count { it.system=="ABS Bosch" })

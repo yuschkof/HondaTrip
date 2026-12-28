@@ -13,11 +13,12 @@ html = (root/'index.html').read_text(encoding='utf-8')
 data = json.loads(html.split('id="data" type="application/json">')[1].split('</script>')[0])
 signals = {x['id']:x for x in data['signals']}
 codes = {x['id']:x for x in data['faults']}
-assert len(signals)>=271 and len(codes)>=2264
+assert len(signals)>=271 and len(codes)>=2267
 assert signals['TCM_TPLONG']['low']==7 and signals['TCM_TPLONG']['high']==14
 assert signals['TCM_CLTMP']['did']=='2480'
 assert signals['TCM_FRCOEFGA']['high']==700
-assert len([x for x in codes.values() if x['group']=='i-SHIFT'])==61
+assert len([x for x in codes.values() if x['group']=='i-SHIFT'])==64
+assert all('i-SHIFT-'+code in codes for code in ('C1545','P19F1','P19F8'))
 js = (root/'app.js').read_text(encoding='utf-8')
 exceptions = re.search("const allowed = '([^']+)'",js).group(1).split()
 assert len(set(exceptions))==29 and all('i-SHIFT-'+x in codes for x in exceptions)

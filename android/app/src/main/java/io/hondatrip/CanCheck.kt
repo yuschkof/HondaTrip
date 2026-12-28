@@ -47,11 +47,21 @@ internal fun listenCan(wire: Wire, protocol: String, active: ()->Boolean, progre
             }
         }
     }
-    val top=frames.entries.sortedByDescending { it.value }.take(8).joinToString(" · ") { "${it.key} ×${it.value}" }
     return buildString {
         if (frames.isEmpty()) append(Ui.noCanFramesReceivedCheckIgnition)
-        else append(Ui.canFramesIdsNNsignalDefinitions(frames.values.sum(), frames.size, top))
+        else {
+            val top=frames.entries.sortedByDescending { it.value }.take(8)
+            val labelled=top.any { Ui.fk2CanLabel(it.key)!=null }
+            appendLine(Ui.canSummary(frames.values.sum(),frames.size))
+            if (labelled) appendLine(Ui.fk2CanReference)
+            append(top.joinToString(if (labelled) "\n" else " · ") { (id,count) -> canIdText(id,count) })
+        }
         if (full) append(Ui.nbufferOverflowPartialSample)
         if (invalid>0) append(Ui.nunrecognisedLines(invalid))
     }
+}
+
+internal fun canIdText(id: String,count: Int): String {
+    val label=Ui.fk2CanLabel(id)
+    return if (label==null) "$id ×$count" else "$id ×$count · $label"
 }
