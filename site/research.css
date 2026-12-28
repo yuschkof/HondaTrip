@@ -37,6 +37,9 @@ details.card{padding-block:8px}
 .kpi .v{margin-bottom:10px}
 .callout,.sim-panel,.dec-card,.bin-card,.stage,.stack-layer{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px}
 .callout{margin:15px 0;border:0;border-left:4px solid var(--blue);background:#edf5ff;font-size:.93rem}
+.plain{margin:15px 0;padding:14px;border-radius:10px;border:1px solid #cde4dc;border-left:4px solid var(--green);background:#f4fbf8;font-size:.95rem;line-height:1.6;color:var(--ink)}
+.plain-tag{display:inline-block;margin:0 6px 4px 0;padding:2px 8px;border-radius:6px;background:#dff3ec;color:var(--green);font-size:.8rem;font-weight:700;line-height:1.5}
+.plain p{margin:8px 0 0;color:inherit;line-height:inherit}
 .good{border-color:var(--green);background:#eff9f5}
 .warn,.amber{border-color:var(--amber);background:#fff7e8}
 .bad,.stage.lit{border-color:var(--accent);background:#fff1f5}
@@ -115,6 +118,8 @@ tbody tr:hover{background:#f5faff}
  input[type=range]{height:40px}
 }
 @media(max-width:480px){
+ .plain{padding:12px}
+ .plain-tag{display:block;width:fit-content;margin:0 0 6px}
  .bin-btns button{width:100%}
  .kpi-grid{grid-template-columns:minmax(0,1fr)}
  .kpi{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:4px 8px}
