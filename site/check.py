@@ -17,6 +17,11 @@ assert len(signals)>=271 and len(codes)>=2267
 assert signals['TCM_TPLONG']['low']==7 and signals['TCM_TPLONG']['high']==14
 assert signals['TCM_CLTMP']['did']=='2480'
 assert signals['TCM_FRCOEFGA']['high']==700
+for offset, pair in enumerate(('12','23','34','45','56'), 18):
+    shift = signals['TCM_GRSFTTM'+pair]
+    assert shift['did']=='24D5' and shift['meta']==[offset,1,255,0.01,0] and shift['unit']=='s'
+    en, ru = shift['body']
+    assert '2.55 s' in en and '2,55 с' in ru
 assert len([x for x in codes.values() if x['group']=='i-SHIFT'])==64
 assert all('i-SHIFT-'+code in codes for code in ('C1545','P19F1','P19F8'))
 js = (root/'app.js').read_text(encoding='utf-8')

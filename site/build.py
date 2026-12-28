@@ -41,8 +41,10 @@ def sensors():
     for key, did, offset, mask, factor, unit, label, *width in load('diagnostic-signals'):
         if key.startswith('TCM_GRSFTTM'):
             en = f'Shift time {key[-2]} → {key[-1]}'
-            info = ['Provisional interpretation. A register change may arrive after the shift.',
-                    'Назначение предварительное. Изменение регистра может прийти позже переключения.']
+            info = ['Duration of the last upshift for this gear pair, in 0.01 s steps up to 2.55 s. '
+                    'The reading may arrive late. Equal consecutive times look like a single reading.',
+                    'Длительность последнего повышения для этой пары передач. Шаг 0,01 с, предел 2,55 с. '
+                    'Значение может прийти позже переключения. Одинаковые времена подряд неразличимы.']
         elif key.startswith('FI_CCSTATUS'):
             en = f'Cruise control cancellation · {int(key[-1])+1}'
             info = ['A stored reason for cruise control cancellation. It may refer to an earlier event.',
