@@ -58,6 +58,16 @@ private val reportDay=DateTimeFormatter.ofPattern("dd.MM.yyyy")
                     else if (id?.model!=null) Small(Ui.obdIiIsActiveSelectHonda)
                     id?.error?.let { Small(it) }
                     if (state.ecu.isNotBlank()) Small(Ui.obdIiModule(state.ecu))
+                    state.tcm?.takeIf { it.hasData }?.let { tcm ->
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        Text("${Ui.iShiftGearboxTitle} · ${tcm.firmware}", style = MaterialTheme.typography.titleSmall, color = blue)
+                        val extra = listOfNotNull(
+                            tcm.build.takeIf { it.isNotEmpty() }?.let { "${Ui.tcmBuildLabel}: $it" },
+                            tcm.ecuId.takeIf { it.isNotEmpty() }?.let { "ID: $it" }
+                        ).joinToString(" · ")
+                        if (extra.isNotEmpty()) Small(extra)
+                        if (tcm.factoryStamp.isNotEmpty()) Small("${Ui.factoryEepromStamp}: ${tcm.factoryStamp}")
+                    }
                     if (id?.maskedVin==null && state.reading!=VehicleTask.IDENTITY)
                         TextButton(enabled=blocked==null,onClick={ TripService.instance?.requestVehicle(VehicleTask.IDENTITY) }) {
                             Text(Ui.retryVinRequest)

@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +25,8 @@ import java.time.format.DateTimeFormatter
 
 internal enum class AnalysisView(private val titleText: () -> String) {
     CAR({ Ui.vehicle }), CODES({ Ui.faultCodes }), FREEZE({ Ui.freezeFrame }), REPORTS({ Ui.diagnosticHistory }),
-    LEARNING({ Ui.iShiftLearning }), GEARS({ Ui.gearChanges }), ENGINE({ Ui.engine }),
+    HEALTH({ Ui.healthJournal }), LEARNING({ Ui.iShiftLearning }), GEARS({ Ui.gearChanges }),
+    FCAN({ Ui.fcanTitle }), ACTUATORS({ Ui.actuatorsAndMechanics }), ENGINE({ Ui.engine }),
     ABS({ Ui.absVsaBeta }), ELECTRIC({ Ui.electrical }), CLIMATE({ Ui.climate }), CRUISE({ Ui.cruiseControl }),
     GUIDE({ Ui.hdsSystems });
 
@@ -55,8 +57,14 @@ internal enum class AnalysisView(private val titleText: () -> String) {
 private val friction=coefficients+"TCM_FRCOEFGA"
 private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR")
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun AnalysisPage(decoder: Decoder,p: Panel,time: Long,sensors: Map<String,Sensor>,
-                                       current: AnalysisView?,select: (AnalysisView?)->Unit,home: ()->Unit) {
+                                       current: AnalysisView?,select: (AnalysisView?)->Unit,
+                                       hasAdapter: Boolean = false,
+                                       onScanFaults: ()->Unit = {},
+                                       onStartFcan: (FcanChannel)->Unit = {},
+                                       onExportCsv: (String)->Unit = {},
+                                       home: ()->Unit) {
     var key by rememberSaveable { mutableStateOf("") }
     BackHandler(current!=null) { select(null) }
     sensors[key]?.let { ParameterSheet(it,decoder.help[key],p,time) { key="" } }
@@ -66,54 +74,123 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
     val pages=rememberSaveableStateHolder()
     if (current==null) {
         pages.SaveableStateProvider("overview") {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=24.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=24.dp),
+                verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 Heading(Ui.diagnostics)
-                Spacer(Modifier.height(6.dp))
                 Small(when {
                     p.replay -> Ui.tripReplay(replayClock(p.elapsedMs))
                     p.ready -> Ui.liveSessionReadOnly
                     p.active -> p.status
                     else -> Ui.browseTheGuideOffline
                 })
+
                 val vehicle=p.vehicle
                 val identity=vehicle.identity
-                val car=when {
-                    vehicle.reading==VehicleTask.IDENTITY -> Ui.readingVin
-                    identity?.maskedVin!=null -> listOfNotNull(identity.model,identity.year,identity.maskedVin).joinToString(" · ")
-                    else -> Ui.vinReadinessAndCalibration
+                val tcm=vehicle.tcm
+                val report=vehicle.report
+                val calShort=report?.calibrations?.firstOrNull()?.substringAfter("37805-")
+                val tcmShort=tcm?.firmware?.substringAfter("28125-")
+
+                // Top Car Passport Card (tap -> Vehicle details)
+                if (!p.replay) Surface(color=MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape=MaterialTheme.shapes.large,
+                    modifier=Modifier.fillMaxWidth().clickable { select(AnalysisView.CAR) }) {
+                    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            M3IconBox(bg=tint,fg=MaterialTheme.colorScheme.onSecondaryContainer,sizeDp=44,radiusDp=14) {
+                                Icon(painterResource(R.drawable.civic_mark),null,Modifier.size(22.dp))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(listOfNotNull(identity?.model ?: "Civic 5D FK2", identity?.year?.toString())
+                                    .joinToString(" · "),style=MaterialTheme.typography.titleMedium)
+                                val sub = listOfNotNull(
+                                    identity?.maskedVin?.let { "VIN $it" },
+                                    report?.kmSinceClear?.let { Ui.kmVehiclePage(it) }
+                                ).joinToString(" · ").ifEmpty { Ui.vinReadinessAndCalibration }
+                                Small(sub)
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=muted)
+                        }
+                        if (calShort!=null || tcmShort!=null || report?.monitors?.isNotEmpty()==true) {
+                            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                                calShort?.let { M3Pill("PGM-FI: $it", tint, MaterialTheme.colorScheme.onSecondaryContainer) }
+                                tcmShort?.let { M3Pill("i-SHIFT: $it", tint, MaterialTheme.colorScheme.onSecondaryContainer) }
+                                report?.monitors?.takeIf { it.isNotEmpty() }?.let { mons ->
+                                    val readyCount=mons.count { it.ready }
+                                    M3Pill("$readyCount/${mons.size} ${Ui.monitorsLabel}", mintContainer, mint)
+                                }
+                            }
+                        }
+                    }
                 }
-                val codes=when {
-                    p.readingCodes -> Ui.reading
-                    p.faults==null -> Ui.obdIiScanAndCodeLookup
-                    p.faults.error.isNotEmpty() -> Ui.couldnTReadCodes
-                    else -> Ui.storedObdIiCodes(p.faults.codes.size)
+
+                // 2 Primary Bento Cards: Fault Codes & Health Diary
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    val f=p.faults
+                    val fOk=f==null || (f.error.isEmpty() && f.tcmError.isEmpty() && f.totalCount==0)
+                    Surface(color=sheet,shape=MaterialTheme.shapes.large,
+                        modifier=Modifier.weight(1f).clickable { select(AnalysisView.CODES) }) {
+                        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
+                                verticalAlignment=Alignment.CenterVertically) {
+                                M3IconBox(bg=if (fOk) mintContainer else MaterialTheme.colorScheme.errorContainer,
+                                    fg=if (fOk) mint else accent) {
+                                    Icon(Icons.Default.Search,null,Modifier.size(19.dp))
+                                }
+                                if (f!=null) M3Pill(if (fOk) "OK" else "${f.totalCount}",
+                                    if (fOk) mintContainer else MaterialTheme.colorScheme.errorContainer,
+                                    if (fOk) mint else accent)
+                            }
+                            Text(Ui.faultCodes,style=MaterialTheme.typography.titleSmall)
+                            val sub = when {
+                                p.readingCodes -> Ui.reading
+                                f==null -> Ui.obdIiScanAndCodeLookup
+                                f.tcmConfirmed!=null -> "${Ui.engine}: ${f.codes.size} · i-SHIFT: ${f.tcmConfirmed.size}"
+                                else -> Ui.storedObdIiCodes(f.codes.size)
+                            }
+                            Small(sub)
+                        }
+                    }
+                    Surface(color=sheet,shape=MaterialTheme.shapes.large,
+                        modifier=Modifier.weight(1f).clickable { select(AnalysisView.HEALTH) }) {
+                        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
+                                verticalAlignment=Alignment.CenterVertically) {
+                                M3IconBox(bg=warnContainer,fg=warnAmber) {
+                                    Icon(Icons.Default.Star,null,Modifier.size(19.dp))
+                                }
+                                M3Pill("FK2", tint, MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
+                            Text(Ui.healthJournal,style=MaterialTheme.typography.titleSmall)
+                            Small(Ui.healthJournalSummary)
+                        }
+                    }
                 }
-                val powertrain=listOf(
-                    AnalysisView.ENGINE to if (p.active && !p.honda) Ui.mixtureAndFuelTrims else Ui.engineSummary,
+
+                // Gearbox section
+                val gearbox=listOf(
                     AnalysisView.LEARNING to trained,
                     AnalysisView.GEARS to if (p.shifts.isEmpty()) Ui.shiftTimesByGearPair else Ui.timingSamples(p.shifts.size),
-                    AnalysisView.ABS to Ui.wheelSpeedsFromTheTransmission
+                    AnalysisView.FCAN to Ui.stream100HzSub,
+                    AnalysisView.ACTUATORS to Ui.actuatorsMechanicsSub
                 )
-                val equipment=listOf(
-                    AnalysisView.ELECTRIC to Ui.powerLoadAndSteeringAssist,
-                    AnalysisView.CLIMATE to Ui.airConditioningAndFans,
-                    AnalysisView.CRUISE to Ui.controlsAndCancellationHistory,
-                    AnalysisView.GUIDE to Ui.bodyInstrumentsRainAndLightSensor
-                )
-                if (!p.replay) MenuGroup(Ui.vehicleChecks,listOf(
-                    AnalysisView.CAR to car,
-                    AnalysisView.CODES to codes,
-                    AnalysisView.FREEZE to (vehicle.freeze?.code ?: Ui.conditionsWhenAFaultOccurred),
-                    AnalysisView.REPORTS to Ui.hdsReportsAndObdIiResults
-                )) { select(it) }
-                MenuGroup(Ui.powertrainAndChassis,powertrain) { select(it) }
-                MenuGroup(Ui.equipment,equipment) { select(it) }
-                if (p.replay) MenuGroup(Ui.reference,listOf(
-                    AnalysisView.CODES to Ui.searchByCodeOrDescription,
-                    AnalysisView.REPORTS to Ui.checksOutsideTripRecording
-                )) { select(it) }
+                MenuGroup(Ui.gearboxSectionTitle,gearbox) { select(it) }
+
+                // Engine & Archive section
+                val engineAndArchive=buildList {
+                    add(AnalysisView.ENGINE to if (p.active && !p.honda) Ui.mixtureAndFuelTrims else Ui.engineSummary)
+                    if (!p.replay) add(AnalysisView.FREEZE to (vehicle.freeze?.code ?: Ui.conditionsWhenAFaultOccurred))
+                    add(AnalysisView.ABS to Ui.wheelSpeedsFromTheTransmission)
+                    add(AnalysisView.ELECTRIC to Ui.powerLoadAndSteeringAssist)
+                    add(AnalysisView.CLIMATE to Ui.airConditioningAndFans)
+                    add(AnalysisView.CRUISE to Ui.controlsAndCancellationHistory)
+                    add(AnalysisView.REPORTS to Ui.hdsReportsAndObdIiResults)
+                    add(AnalysisView.GUIDE to Ui.bodyInstrumentsRainAndLightSensor)
+                }
+                MenuGroup(Ui.engineArchiveSectionTitle,engineAndArchive) { select(it) }
+
                 if (!p.active) {
-                    Spacer(Modifier.height(16.dp))
                     Small(Ui.connectAnAdapterOrOpenAn)
                     TextButton(onClick=home) { Text(Ui.connect) }
                 }
@@ -127,10 +204,18 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
     }
     pages.SaveableStateProvider(current.name) {
         when (current) {
-            AnalysisView.CODES -> FaultPage(p)
+            AnalysisView.CODES -> FaultPage(p, hasAdapter, onScanFaults)
             AnalysisView.GEARS -> ShiftPage(p)
+            AnalysisView.FCAN -> FcanStreamPage(p.fcan, hasAdapter,
+                onStart = onStartFcan,
+                onChannel = { TripService.instance?.setFcanChannel(it) },
+                onRecord = { TripService.instance?.setFcanRecord(it) },
+                onStop = { TripService.instance?.disconnect() },
+                onExport = onExportCsv)
+            AnalysisView.ACTUATORS -> ActuatorsPage(p)
             AnalysisView.CAR,AnalysisView.FREEZE -> VehiclePage(p,current==AnalysisView.FREEZE,home) { select(AnalysisView.REPORTS) }
             AnalysisView.REPORTS -> HdsReportsPage()
+            AnalysisView.HEALTH -> HealthJournalPage(decoder)
             else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=20.dp),
                 verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 if (current==AnalysisView.GUIDE) {
@@ -399,7 +484,77 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
     Text(text,modifier,style=MaterialTheme.typography.bodySmall,color=muted)
 }
 
-@Composable private fun FaultPage(p: Panel) {
+@Composable private fun ActuatorsPage(p: Panel) {
+    val act = p.vehicle.actuators
+    val tcm = p.vehicle.tcm
+    val neutral = p.values["TCM_SLCTNWDTH"]?.value?.toDoubleOrNull()
+    val odds = listOf("TCM_SFTPOSGR1","TCM_SFTPOSGR3","TCM_SFTPOSGR5").mapNotNull { p.values[it]?.value?.toDoubleOrNull() }
+    val evens = listOf("TCM_SFTPOSGR2","TCM_SFTPOSGR4","TCM_SFTPOSGR6","TCM_SFTPOSGRR").mapNotNull { p.values[it]?.value?.toDoubleOrNull() }
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Sheet {
+            Text(Ui.clutchEndstops24D4, style = MaterialTheme.typography.titleMedium)
+            if (act?.clutchMaxMm != null && act.clutchMinMm != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.weight(1f)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Small("0xC656 · max")
+                            Text("${displayNumber("%.2f".format(java.util.Locale.ROOT, act.clutchMaxMm))} ${Ui.mm}",
+                                style = MaterialTheme.typography.titleLarge, color = blue)
+                        }
+                    }
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.weight(1f)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Small("0xC654 · min")
+                            Text("${displayNumber("%.2f".format(java.util.Locale.ROOT, act.clutchMinMm))} ${Ui.mm}",
+                                style = MaterialTheme.typography.titleLarge, color = blue)
+                        }
+                    }
+                }
+            } else Small(Ui.noReadingsConnectOrReplayA)
+            Small(Ui.factoryEndstopsHint)
+            if (tcm?.hasData == true) {
+                HorizontalDivider()
+                Small("i-SHIFT: ${tcm.firmware} · ${tcm.build} · ID ${tcm.ecuId}")
+            }
+        }
+        Sheet {
+            Text(Ui.trendMechanics, style = MaterialTheme.typography.titleMedium)
+            if (neutral != null) {
+                val ok = neutral in 15.5..21.0
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(Ui.neutralWidthLabel)
+                    Text("${displayNumber("%.2f".format(java.util.Locale.ROOT, neutral))} ${Ui.mm}",
+                        style = MaterialTheme.typography.titleSmall, color = if (ok) mint else accent)
+                }
+                Small("P0909: 15,5–21,0 ${Ui.mm}")
+            }
+            if (odds.size == 3) {
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(Ui.forksOddLabel)
+                    Text("${displayNumber("%.2f".format(java.util.Locale.ROOT, odds.min()))}..${displayNumber("%.2f".format(java.util.Locale.ROOT, odds.max()))} ${Ui.mm}",
+                        style = MaterialTheme.typography.titleSmall)
+                }
+                Small("P19FD: +7,5..+11,5 ${Ui.mm}")
+            }
+            if (evens.size == 4) {
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(Ui.forksEvenLabel)
+                    Text("${displayNumber("%.2f".format(java.util.Locale.ROOT, evens.min()))}..${displayNumber("%.2f".format(java.util.Locale.ROOT, evens.max()))} ${Ui.mm}",
+                        style = MaterialTheme.typography.titleSmall)
+                }
+                Small("P19FD: −11,5..−7,5 ${Ui.mm}")
+            }
+            if (neutral == null && odds.isEmpty() && evens.isEmpty()) Small(Ui.noReadingsConnectOrReplayA)
+        }
+    }
+}
+
+@Composable private fun FaultPage(p: Panel, hasAdapter: Boolean, onScanFaults: () -> Unit) {
     val context=LocalContext.current
     var retry by remember { mutableIntStateOf(0) }
     val dictionary by produceState<Result<List<Fault>>?>(null,retry) {
@@ -418,41 +573,87 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
     LaunchedEffect(query) { list.scrollToItem(0) }
     val keyboard=keyboardVisible()
     val result=p.faults
-    val canRead=p.ready && !p.replay && !p.testing
-    LazyColumn(state=list,modifier=Modifier.imePadding(),contentPadding=PaddingValues(bottom=26.dp)) {
-        if (!keyboard && query.isBlank()) item(key="obd") {
-            Surface(shape=MaterialTheme.shapes.large,color=sheet) {
-                Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
-                    Text(Ui.storedObdIiCodesAnalysisPage,style=MaterialTheme.typography.titleMedium)
-                    when {
-                        p.replay -> Small(Ui.onlyCodeLookupIsAvailableDuring)
-                        !canRead -> {
-                            Small(Ui.connectTheElm327OnTheDashboard)
-                            if (p.error.isNotBlank()) Note(p.error,true)
-                        }
-                        p.readingCodes -> {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Small(Ui.waitingForTheModule)
-                        }
-                        else -> {
-                            Small(Ui.storedCodesFromTheSelectedModule)
-                            if (result!=null) {
-                                val clock=DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
-                                Small(Ui.lastAttempt(clock.format(result.received), result.ecu))
-                                if (result.error.isNotBlank()) Note(Ui.noResult(result.error),true)
-                                else if (result.codes.isEmpty()) Text(Ui.theModuleReturnedNoCodes,color=mint)
-                                else result.codes.forEach { code ->
-                                    val desc=catalog?.find { it.system=="OBD-II" && it.code==code }
-                                    TextButton(onClick={ query=code }) { Text("$code  ·  "+(desc?.title ?: Ui.browseCodes)) }
+    val tcm=p.vehicle.tcm
+    val report=p.vehicle.report
+    val canReadLive=p.ready && !p.replay && !p.testing
+    LazyColumn(state=list,modifier=Modifier.imePadding(),contentPadding=PaddingValues(bottom=26.dp),
+        verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        if (!keyboard && query.isBlank()) item(key="scan") {
+            Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                if (!p.replay) {
+                    if (p.readingCodes || (p.active && !p.ready)) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Small(p.status.ifEmpty { Ui.waitingForTheModule })
+                    }
+                    Button(
+                        onClick={ if (canReadLive) TripService.instance?.readCodes() else onScanFaults() },
+                        enabled=if (canReadLive) p.vehicle.reading==null && !p.readingCodes else hasAdapter && !p.active,
+                        shape=MaterialTheme.shapes.medium,
+                        modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)
+                    ) {
+                        Text(if (result==null) Ui.scanAllModules else Ui.readAgain)
+                    }
+                } else Small(Ui.onlyCodeLookupIsAvailableDuring)
+
+                if (result != null) {
+                    // i-SHIFT card
+                    if (result.tcmConfirmed != null || result.tcmError.isNotEmpty() || tcm?.hasData == true) {
+                        val tcmCodes = result.tcmConfirmed.orEmpty() + result.tcmPending.orEmpty()
+                        val tcmOk = result.tcmError.isEmpty() && tcmCodes.isEmpty()
+                        Sheet {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(Ui.iShiftGearboxTitle, style = MaterialTheme.typography.titleMedium)
+                                    if (tcm?.hasData == true) Small("${tcm.firmware} · ${Ui.tcmBuildLabel} ${tcm.build}")
                                 }
+                                M3Pill(if (tcmOk) Ui.noCodesFound else if (result.tcmError.isNotEmpty()) Ui.statusCheck else Ui.codesCount(tcmCodes.size),
+                                    if (tcmOk) mintContainer else MaterialTheme.colorScheme.errorContainer,
+                                    if (tcmOk) mint else accent)
                             }
-                            if (result!=null && result.error.isBlank()) SaveReading(p,result)
-                            if (p.vehicle.reading!=null) Small(p.vehicle.reading.title+"…")
-                            Button(onClick={ TripService.instance?.readCodes() },enabled=p.vehicle.reading==null,
-                                modifier=Modifier.fillMaxWidth()) {
-                                Text(if (result==null) Ui.readCodes else Ui.readAgain)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StatTile(Ui.confirmedCodesLabel, result.tcmConfirmed?.size?.toString() ?: "—", Modifier.weight(1f))
+                                StatTile(Ui.pendingCodesLabel, result.tcmPending?.size?.toString() ?: "—", Modifier.weight(1f))
+                            }
+                            if (result.tcmError.isNotEmpty()) Note(result.tcmError, true)
+                            tcmCodes.distinct().forEach { code ->
+                                val desc = catalog?.find { it.system == "i-SHIFT" && it.code == code }
+                                FaultAlertCard(code, "i-SHIFT", desc?.title, desc?.let { Ui.faultHint(it) }) { query = code }
+                            }
+                            if (tcm?.factoryStamp?.isNotEmpty() == true) {
+                                Small("${Ui.factoryEepromStamp}: ${tcm.factoryStamp} · ID ${tcm.ecuId}")
                             }
                         }
+                    }
+
+                    // Engine PGM-FI card
+                    val engCodes = result.codes + result.pendingCodes
+                    val engOk = result.error.isEmpty() && engCodes.isEmpty()
+                    Sheet {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(Modifier.weight(1f)) {
+                                Text(Ui.enginePgmFiTitle, style = MaterialTheme.typography.titleMedium)
+                                val cal = report?.calibrations?.firstOrNull()
+                                val cvn = report?.cvns?.firstOrNull()
+                                if (cal != null) Small(listOfNotNull(cal, cvn?.let { "CVN $it" }).joinToString(" · "))
+                            }
+                            M3Pill(if (engOk) Ui.noCodesFound else if (result.error.isNotEmpty()) Ui.statusCheck else Ui.codesCount(engCodes.size),
+                                if (engOk) mintContainer else MaterialTheme.colorScheme.errorContainer,
+                                if (engOk) mint else accent)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatTile("OBD 03", if (result.error.isEmpty()) result.codes.size.toString() else "—", Modifier.weight(1f))
+                            StatTile(Ui.obdPendingLabel, result.pendingCodes.size.toString(), Modifier.weight(1f))
+                            val mons = report?.monitors.orEmpty()
+                            StatTile(Ui.monitorsLabel, if (mons.isEmpty()) "—" else "${mons.count { it.ready }}/${mons.size}", Modifier.weight(1f))
+                        }
+                        if (result.error.isNotEmpty()) Note(Ui.noResult(result.error), true)
+                        engCodes.distinct().forEach { code ->
+                            val desc = catalog?.find { it.system == "OBD-II" && it.code == code }
+                            FaultAlertCard(code, "OBD-II", desc?.title, desc?.let { Ui.faultHint(it) }) { query = code }
+                        }
+                        if (result.error.isBlank()) SaveReading(p, result)
                     }
                 }
             }
@@ -490,6 +691,30 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                 Ui.faultHint(entry)?.let { Small(it) }
             }
             HorizontalDivider()
+        }
+    }
+}
+
+@Composable private fun StatTile(label: String, value: String, modifier: Modifier) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small, modifier = modifier) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Small(label)
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable private fun FaultAlertCard(code: String, system: String, title: String?, hint: String?, open: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = open)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(code, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(system, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+            if (title != null) Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+            if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f))
         }
     }
 }

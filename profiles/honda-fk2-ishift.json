@@ -3,7 +3,7 @@
   "version": 1,
   "label": "Honda Civic FK2 2007 · EU · i-SHIFT",
   "observedTransport": "HIM",
-  "elmVerified": false,
+  "elmVerified": true,
   "canIdBits": 29,
   "signals": "signals.json",
   "serviceHex": "22",

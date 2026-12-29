@@ -41,7 +41,10 @@ import androidx.core.net.toUri
 }
 
 @Composable internal fun SettingsPage(instruments: Boolean, selectPanel: (Boolean)->Unit,
+    autoRecord: Boolean, setAutoRecord: (Boolean)->Unit,
     mode: Mode, language: String, pace: Pace, priority: Priority, honda: Boolean,
+    hasAdapter: Boolean, sessionActive: Boolean,
+    onCollect: ()->Unit, onProbe: ()->Unit, onSpeedTest: ()->Unit,
     editor: ()->Unit, polling: ()->Unit, appearance: ()->Unit, updates: Updates) {
     val context=LocalContext.current
     fun open(url: String) {
@@ -64,7 +67,29 @@ import androidx.core.net.toUri
         HorizontalDivider()
         Setting(Ui.pollingSpeed,if (honda) "${pace.title} · ${priority.title}" else pace.title,action=polling)
         HorizontalDivider()
+        Row(Modifier.fillMaxWidth().clickable(role=Role.Switch) { setAutoRecord(!autoRecord) }
+            .heightIn(min=68.dp).padding(vertical=12.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                Text(Ui.autoRecord,style=MaterialTheme.typography.titleMedium)
+                Small(Ui.autoRecordSummary)
+            }
+            Switch(checked=autoRecord,onCheckedChange=setAutoRecord)
+        }
+        HorizontalDivider()
         Setting(Ui.appearance,"$themeName · $languageName",action=appearance)
+        Spacer(Modifier.height(20.dp))
+        Text(Ui.diagnosticToolsSection,style=MaterialTheme.typography.titleSmall,color=blue)
+        Spacer(Modifier.height(6.dp))
+        if (!hasAdapter) Small(Ui.selectAdapterFirst)
+        else if (sessionActive) Small(Ui.endTheCurrentSessionToPlay)
+        else {
+            Setting(Ui.collectUnverified,Ui.collectSavedHint,action=onCollect)
+            HorizontalDivider()
+            Setting(Ui.checkConnectionWhileParked,Ui.adapterVerifiedFk2,action=onProbe)
+            HorizontalDivider()
+            Setting(Ui.speedTest60S,pace.title,action=onSpeedTest)
+        }
         Spacer(Modifier.height(20.dp))
         Text(Ui.updates,style=MaterialTheme.typography.titleSmall,color=blue)
         Spacer(Modifier.height(10.dp))

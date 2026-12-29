@@ -27,17 +27,42 @@ val accent @Composable get() = MaterialTheme.colorScheme.error
 val paper @Composable get() = MaterialTheme.colorScheme.background
 val sheet @Composable get() = MaterialTheme.colorScheme.surface
 val tint @Composable get() = MaterialTheme.colorScheme.secondaryContainer
-val mint @Composable get() = if (paper.luminance() < .45f) Color(0xFF65E0CF) else Color(0xFF006F69)
+val mint @Composable get() = if (paper.luminance() < .45f) Color(0xFF5CDCC8) else Color(0xFF007268)
+val mintContainer @Composable get() = if (paper.luminance() < .45f) Color(0x215CDCC8) else Color(0x1A007268)
+val warnAmber @Composable get() = if (paper.luminance() < .45f) Color(0xFFF5B841) else Color(0xFFB26A00)
+val warnContainer @Composable get() = if (paper.luminance() < .45f) Color(0x26F5B841) else Color(0x21E69100)
+
+@Composable internal fun M3Pill(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier) {
+    Surface(color = bg, shape = androidx.compose.foundation.shape.CircleShape, modifier = modifier) {
+        Text(text, Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium, color = fg, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable internal fun M3IconBox(
+    bg: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    fg: Color = blue,
+    sizeDp: Int = 38,
+    radiusDp: Int = 12,
+    content: @Composable () -> Unit
+) {
+    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(radiusDp.dp),
+        modifier = Modifier.size(sizeDp.dp)) {
+        Box(contentAlignment = Alignment.Center) { content() }
+    }
+}
 
 private val typography = Typography(
-    headlineSmall=TextStyle(fontSize=24.sp,lineHeight=30.sp,fontWeight=FontWeight.Bold,letterSpacing=(-.6).sp),
+    headlineSmall=TextStyle(fontSize=24.sp,lineHeight=30.sp,fontWeight=FontWeight.Bold,letterSpacing=(-.5).sp),
     titleLarge=TextStyle(fontSize=20.sp,lineHeight=26.sp,fontWeight=FontWeight.Bold,letterSpacing=(-.4).sp),
-    titleMedium=TextStyle(fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold),
-    bodySmall=TextStyle(fontSize=14.sp,lineHeight=20.sp),
-    labelLarge=TextStyle(fontSize=15.sp,lineHeight=20.sp,fontWeight=FontWeight.SemiBold)
+    titleMedium=TextStyle(fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold,fontFeatureSettings="tnum"),
+    titleSmall=TextStyle(fontSize=14.5.sp,lineHeight=20.sp,fontWeight=FontWeight.SemiBold,fontFeatureSettings="tnum"),
+    bodySmall=TextStyle(fontSize=13.5.sp,lineHeight=19.sp,fontFeatureSettings="tnum"),
+    labelLarge=TextStyle(fontSize=14.5.sp,lineHeight=20.sp,fontWeight=FontWeight.SemiBold,fontFeatureSettings="tnum"),
+    labelMedium=TextStyle(fontSize=12.sp,lineHeight=16.sp,fontWeight=FontWeight.SemiBold,fontFeatureSettings="tnum")
 )
 private val shapes = Shapes(
-    small=RoundedCornerShape(10.dp), medium=RoundedCornerShape(14.dp), large=RoundedCornerShape(20.dp)
+    small=RoundedCornerShape(12.dp), medium=RoundedCornerShape(16.dp), large=RoundedCornerShape(22.dp)
 )
 
 internal enum class Mode(private val titleText: () -> String) {

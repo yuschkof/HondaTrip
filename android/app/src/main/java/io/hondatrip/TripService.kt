@@ -48,7 +48,8 @@ data class Panel(
     val readingCodes: Boolean=false, val faults: FaultRead?=null, val shifts: List<ShiftTime> = emptyList(),
     val vehicle: VehicleState = VehicleState(), val notes: List<Long> = emptyList(),
     val slipTrace: List<Point> = emptyList(), val source: String="", val end: SessionEnd?=null,
-    val learning: LearningSession=LearningSession()
+    val learning: LearningSession=LearningSession(), val collectResult: CollectSummary?=null,
+    val fcan: FcanState = FcanState(), val scanDone: Boolean = false
 )
 
 // A paused replay keeps its samples across language changes.
@@ -81,6 +82,11 @@ class TripService : Service() {
     @Volatile private var running = false
     @Volatile var paused = false
     @Volatile var speed = 1
+    @Volatile private var fcanChannel = FcanChannel.TORQUE_19E
+    @Volatile private var fcanRecord = false
+    private var fcanState = FcanState()
+    fun setFcanChannel(ch: FcanChannel) { fcanChannel = ch }
+    fun setFcanRecord(on: Boolean) { fcanRecord = on }
     private val actions = ConcurrentLinkedQueue<Boolean>()
     private val values = mutableMapOf<String,Meter>()
     private val rates = mutableMapOf<String,MutableList<Long>>()
@@ -94,6 +100,8 @@ class TripService : Service() {
     private var pairMs: Long?=null
     private var monitor = ThermalMonitor()
     private var learning=LearningMonitor()
+    private var healthCollector: HealthCollector?=null
+    private var collectSummary: CollectSummary?=null
     private val requestedTime=AtomicLong(-1)
     private val faultRequest=java.util.concurrent.atomic.AtomicBoolean()
     @Volatile private var vehicle: VehicleSession?=null
@@ -146,6 +154,9 @@ class TripService : Service() {
     private var honda = false
     private var elm = false
     private var probe = false
+    private var collect = false
+    private var scanOnly = false
+    private var fcanMode = false
     private var benchmark=false
     private var passive=false
     private var test: PollTest?=null
@@ -194,6 +205,15 @@ class TripService : Service() {
         replay = source.isNotEmpty()
         honda = if (replay) !source.startsWith("OBD-") else intent.getBooleanExtra("honda",true)
         probe = intent.getBooleanExtra("probe",false)
+        collect = !replay && intent.getBooleanExtra("collect",false)
+        scanOnly = !replay && intent.getBooleanExtra("scan",false)
+        fcanMode = !replay && intent.getBooleanExtra("fcan",false)
+        if (fcanMode) {
+            fcanChannel = runCatching { FcanChannel.valueOf(intent.getStringExtra("fcanChannel").orEmpty()) }
+                .getOrDefault(FcanChannel.TORQUE_19E)
+            fcanRecord = false
+            fcanState = FcanState(active = true, channel = fcanChannel)
+        }
         benchmark=!replay && intent.getBooleanExtra("benchmark",false)
         passive=!replay && intent.getBooleanExtra("passive",false)
         running=true
@@ -225,6 +245,9 @@ class TripService : Service() {
                 if (!running) end=SessionEnd.DISCONNECTED
                 else if (replay) end=SessionEnd.REPLAY_FINISHED
                 else if (benchmark) status=Ui.testComplete(status)
+                else if (collect) status=Ui.collectDone
+                else if (scanOnly) status=Ui.scanComplete
+                else if (fcanMode) status=Ui.fcanStopped
                 else if (probe) {
                     val gotRobot=rates.keys.any { it.startsWith("24") }
                     val gotFi=rates.keys.any { it.startsWith("26") }
@@ -246,28 +269,53 @@ class TripService : Service() {
                 for (j in listOfNotNull(journal,diagnostic)) runCatching { j.finish() }
                     .onFailure { error=Ui.recordingFailedCheckFreeSpace }
                 journal=null
+                healthCollector?.build()?.let { entry ->
+                    runCatching { healthJournal(this@TripService, listOf(entry)) }
+                }
+                healthCollector=null
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 panel=Panel(status=if (end==null) status else "",end=end,error=error,issues=errors,count=total,
-                    testMs=test?.let { now()-it.start } ?: 0,results=test?.results().orEmpty())
+                    testMs=test?.let { now()-it.start } ?: 0,results=test?.results().orEmpty(),
+                    faults=faults,vehicle=vehicle?.snapshot() ?: VehicleState(),
+                    collectResult=collectSummary,fcan=fcanState.copy(active=false),scanDone=scanOnly && faults!=null)
             }
         }
         return START_NOT_STICKY
     }
 
-    @SuppressLint("MissingPermission")
-    private fun connect(address: String) {
+    private fun openConnection(address: String): Wire {
+        if (BuildConfig.DEBUG && address == VIRTUAL_FK2_ADDRESS) {
+            val lines = assets.open("shift.tsv").bufferedReader().useLines { it.toList() }
+            val w = VirtualElm(decoder, lines).openWire()
+            socket = w
+            return w
+        }
         val bt = getSystemService(BluetoothManager::class.java).adapter ?: error(Ui.bluetoothClassicUnavailable)
         val device = bt.getRemoteDevice(address)
-        if (!passive) diagnostic=Journal(directory,"ELM",profile,emptyList(),now())
-        if (probe) checkedAdapter=null
         val spp = UUID.fromString("00001101-0000-1000-8000-00805f9b34fb")
         val port = device.createRfcommSocketToServiceRecord(spp)
         socket=port
-        if (!running) return
-        Wire(port.inputStream,port.outputStream,port).use { wire ->
-            wire.deadline(12000) { port.connect() }
+        if (!running) return Wire(port.inputStream,port.outputStream,port)
+        val wire = Wire(port.inputStream,port.outputStream,port)
+        wire.deadline(12000) { port.connect() }
+        return wire
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun connect(address: String) {
+        if (!passive && !fcanMode) diagnostic=Journal(directory,"ELM",profile,emptyList(),now())
+        if (probe) checkedAdapter=null
+        openConnection(address).use { wire ->
             if (!running) return
+            if (fcanMode) {
+                runFcanStream(wire, directory, ::now, { fcanChannel }, { fcanRecord }, { running }) { st ->
+                    fcanState = st
+                    status = "F-CAN 0x${st.channel.id} · ${st.hz.toInt()} Hz"
+                    publish()
+                }
+                return
+            }
             if (passive) {
                 val protocol=checkNotNull(checkedAdapter?.takeIf { it.first==address }?.second) {
                     Ui.testThisAdapterSConnectionFirst
@@ -278,19 +326,39 @@ class TripService : Service() {
             val prefs=getSharedPreferences("display",MODE_PRIVATE)
             val pace=Pace.valueOf(prefs.getString("pace",null) ?: Pace.NORMAL.name)
             val priority=Priority.from(prefs.getString("priority",null))
-            if (!probe && !benchmark) vehicle=VehicleSession()
+            val autoRecord=prefs.getBoolean("auto_record",false)
+            if (!probe && !collect && !benchmark) vehicle=VehicleSession()
             val poll=Polling(decoder,honda,wire,::now,::accept,{
                 status=it
                 val identity=vehicle?.snapshot()?.identity
                 if (identity?.maskedVin!=null && identity.model==null) honda=false
                 publish()
-            },pace,priority,vehicle,::publish) {
+            },pace,priority,vehicle,::publish,{
                 faultRequest.get().also { if (it) publish() }
+            },{ result ->
+                faults = result
+                faultRequest.set(false)
+                publish()
+            })
+            if (scanOnly) {
+                poll.scanFaults { running }
+                if (running) checkedAdapter=address to poll.canProtocol
+                return
+            }
+            if (collect) {
+                val logName = diagnostic?.file?.nameWithoutExtension?.let { "$it.csv" }.orEmpty()
+                collectSummary=poll.collectUnverified { running }.copy(logFile = logName)
+                if (running) checkedAdapter=address to poll.canProtocol
+                return
             }
             poll.run(probe, onReady={
                 honda=poll.hondaActive
                 checking=false
                 if (benchmark) test=PollTest(now())
+                else if (!probe) {
+                    if (honda) healthCollector=HealthCollector("live-${System.currentTimeMillis()}", "live")
+                    if (autoRecord) actions.add(true)
+                }
             }) {
                 if (!benchmark && vehicle?.busy!=true) handleActions()
                 running && (test?.let { now()-it.start<TEST_MS } ?: true)
@@ -418,12 +486,12 @@ class TripService : Service() {
 
     private fun accept(s: Sample) {
         diagnostic?.append(s)
+        if (collect || scanOnly) {
+            if (s.request=="ATE0" && s.status=="OK") elm=true
+            return
+        }
         // Keep diagnostic transactions out of recordings, replay and cadence metrics.
-        if (s.request=="03") {
-            faults=if (s.status=="OK") FaultRead(s.received,s.rx,storedCodes(s.payload))
-                else FaultRead(s.received,s.rx,emptyList(),statusText(s.status))
-            faultRequest.set(false)
-            publish()
+        if (s.request=="03" || s.request=="07" || s.request.startsWith("1902") || s.request in listOf("2224F0","2224F8","222400","2224D4")) {
             return
         }
         test?.accept(s)
@@ -452,6 +520,9 @@ class TripService : Service() {
             if (key=="2490") listOf("request_code","actual_code","gear_estimate","lever").forEach { values.remove(it) }
         }
         s.data?.let { data ->
+            if (!replay && !probe && !collect && !benchmark) {
+                healthCollector?.accept(s.received.toEpochMilli(), data)
+            }
             if (!replay && "24D5" in data.groups) {
                 history.accept(sampleTime-sessionStart,data.values)
                 shifts=history.snapshot
@@ -488,13 +559,13 @@ class TripService : Service() {
             if (times.size<2 || t-times.last()>3000 || times.first()==times.last()) null
             else (times.size-1)*1000.0/(times.last()-times.first())
         }
-        val ready=if (replay) position.isNotEmpty() else total>0 && !probe && !checking && !benchmark
+        val ready=if (replay) position.isNotEmpty() else total>0 && !probe && !collect && !scanOnly && !fcanMode && !checking && !benchmark
         panel=Panel(true,replay,ready,journal!=null,journal?.let { (now()-it.since)/1000 } ?: 0,
             journal?.count ?: total,status,error,errors,elm,values.toMap(),hz,plots.mapValues { it.value.toList() },
             failures.toMap(),paused,speed,honda,position,t,thermal,intervals.toMap(),pairMs,
             elapsedMs,durationMs,seeking,if (replay) (t-lastThermalTime).coerceAtLeast(0) else 0,
             marks,indexing,indexFailed,benchmark,test?.let { t-it.start } ?: 0,test?.results().orEmpty(),
             faultRequest.get(),faults,shifts,vehicle?.snapshot() ?: VehicleState(),notes,trace,replayName,
-            learning=learning.session)
+            learning=learning.session,fcan=fcanState)
     }
 }

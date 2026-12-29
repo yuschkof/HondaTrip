@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
         val lookup=remember { catalog.associateBy { it.field.key } }
         var layout by remember { mutableStateOf(readLayout(prefs.getString("layout",null))) }
         var instruments by remember { mutableStateOf(prefs.getBoolean("instruments",true)) }
+        var autoRecord by remember { mutableStateOf(prefs.getBoolean("auto_record",false)) }
         val library=remember { TripLibrary(this) }
         var editor by rememberSaveable { mutableStateOf(false) }
         var paceDialog by rememberSaveable { mutableStateOf(false) }
@@ -186,15 +187,33 @@ class MainActivity : ComponentActivity() {
             }
         }
         fun start(source: String="", address: String="", honda: Boolean=true, probe: Boolean=false,
-                  benchmark: Boolean=false, passive: Boolean=false, resumeAt: Long=0L) {
+                  benchmark: Boolean=false, passive: Boolean=false, collect: Boolean=false,
+                  scan: Boolean=false, fcan: Boolean=false, fcanChannel: FcanChannel=FcanChannel.TORQUE_19E,
+                  resumeAt: Long=0L) {
             if (importing || !recovered || TripService.instance!=null) return
-            page=0
+            if (!fcan && !scan) page=0
             startForegroundService(Intent(this,TripService::class.java).putExtra("source",source)
                 .putExtra("resumeMs",resumeAt)
                 .putExtra("device",address).putExtra("honda",honda).putExtra("probe",probe)
-                .putExtra("benchmark",benchmark).putExtra("passive",passive))
+                .putExtra("benchmark",benchmark).putExtra("passive",passive).putExtra("collect",collect)
+                .putExtra("scan",scan).putExtra("fcan",fcan).putExtra("fcanChannel",fcanChannel.name))
             if (Build.VERSION.SDK_INT>=33 && checkSelfPermission(POST_NOTIFICATIONS)!=PERMISSION_GRANTED)
                 notify.launch(POST_NOTIFICATIONS)
+        }
+        LaunchedEffect(p.scanDone) {
+            if (p.scanDone && !p.active) {
+                page=3
+                analysisView=AnalysisView.CODES
+            }
+        }
+        val selectedAddress = remember(devices, address) {
+            when {
+                BuildConfig.DEBUG && address == VIRTUAL_FK2_ADDRESS -> VIRTUAL_FK2_ADDRESS
+                devices.any { it.address == address } -> address
+                devices.isNotEmpty() -> devices.first().address
+                BuildConfig.DEBUG -> VIRTUAL_FK2_ADDRESS
+                else -> ""
+            }
         }
         val pages=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         if (paceDialog) {
@@ -227,6 +246,10 @@ class MainActivity : ComponentActivity() {
         fun switchPanel(enabled: Boolean) {
             instruments=enabled
             prefs.edit { putBoolean("instruments",enabled) }
+        }
+        fun switchAutoRecord(enabled: Boolean) {
+            autoRecord=enabled
+            prefs.edit { putBoolean("auto_record",enabled) }
         }
         Scaffold(containerColor=paper, bottomBar={
             if (!searching) Column(Modifier.background(sheet).navigationBarsPadding()) {
@@ -265,8 +288,23 @@ class MainActivity : ComponentActivity() {
                         else if (compactText()) IconButton(onClick=disconnect) { Icon(Icons.Default.Close,end) }
                         else TextButton(onClick=disconnect) { Text(end) }
                     } else if (p.recording) {
-                        Box(Modifier.size(9.dp).background( accent,CircleShape).semantics { contentDescription=Ui.recordingMainActivity })
-                        Text(replayClock(p.seconds*1000),Modifier.padding(start=7.dp),style=MaterialTheme.typography.labelLarge)
+                        Surface(color=MaterialTheme.colorScheme.errorContainer,shape=CircleShape) {
+                            Row(Modifier.padding(horizontal=10.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(8.dp).background(accent,CircleShape).semantics { contentDescription=Ui.recordingMainActivity })
+                                Text(replayClock(p.seconds*1000),style=MaterialTheme.typography.labelMedium,
+                                    color=MaterialTheme.colorScheme.onErrorContainer)
+                            }
+                        }
+                        if (!p.replay) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(color=MaterialTheme.colorScheme.surfaceContainerHigh,shape=MaterialTheme.shapes.small,
+                                modifier=Modifier.size(36.dp).clickable { TripService.instance?.disconnect(); page=0 }) {
+                                Box(contentAlignment=Alignment.Center) {
+                                    Icon(Icons.Default.Close,Ui.disconnect,Modifier.size(18.dp),tint=ink)
+                                }
+                            }
+                        }
                     }
                 }
                 if (recoveryError) Note(Ui.couldnTRecoverTheCsvCheck,true)
@@ -280,14 +318,31 @@ class MainActivity : ComponentActivity() {
                 } else pages.SaveableStateProvider(page) {
                     when(page) {
                         0 -> if (civic) CivicPanel(p,time,layout,lookup) { editor=true }
+                            else if (p.active && p.fcan.active) FcanStreamPage(p.fcan,selectedAddress.isNotEmpty(),
+                                onStart={ ch -> start("",selectedAddress,honda,fcan=true,fcanChannel=ch) },
+                                onChannel={ ch -> TripService.instance?.setFcanChannel(ch) },
+                                onRecord={ on -> TripService.instance?.setFcanRecord(on) },
+                                onStop={ TripService.instance?.disconnect() },
+                                onExport={ name -> save=name; export.launch(name) })
                             else if (p.active) Dashboard(p,time,layout,lookup) { editor=true }
-                            else Setup(p,instruments,::switchPanel,recovered && !importing,pace,priority,{paceDialog=true}) {
-                                source,address,profile,probe,test,passive -> start(source,address,profile,probe,test,passive)
+                            else Setup(p,autoRecord,::switchAutoRecord,recovered && !importing,selectedAddress,
+                                { logName -> save=logName; export.launch(logName) },
+                                onOpenFcan={ page=3; analysisView=AnalysisView.FCAN },
+                                onScanFaults={ start("",selectedAddress,honda,scan=true) }) {
+                                source,addr,profile,probe,test,passive,collect -> start(source,addr,profile,probe,test,passive,collect)
                             }
                         1 -> Sensors(decoder,p,time,honda)
-                        4 -> SettingsPage(instruments,::switchPanel,mode,languageOverride(),pace,priority,honda,
+                        4 -> SettingsPage(instruments,::switchPanel,autoRecord,::switchAutoRecord,mode,languageOverride(),pace,priority,honda,
+                            selectedAddress.isNotEmpty(),p.active,
+                            onCollect={ start("",selectedAddress,honda,collect=true) },
+                            onProbe={ start("",selectedAddress,honda,probe=true) },
+                            onSpeedTest={ start("",selectedAddress,honda,benchmark=true) },
                             {editor=true},{paceDialog=true},appearance,updates)
-                        3 -> AnalysisPage(decoder,p,time,lookup,analysisView,{ analysisView=it }) { page=0 }
+                        3 -> AnalysisPage(decoder,p,time,lookup,analysisView,{ analysisView=it },
+                            hasAdapter=selectedAddress.isNotEmpty(),
+                            onScanFaults={ start("",selectedAddress,honda,scan=true) },
+                            onStartFcan={ ch -> start("",selectedAddress,honda,fcan=true,fcanChannel=ch) },
+                            onExportCsv={ name -> save=name; export.launch(name) }) { page=0 }
                         2 -> Trips(files,p.active,library,decoder,{ file,ms -> start(file.name,resumeAt=ms) },{ save=it.name; export.launch(save) },
                             importing,importResult) { importTrips.launch(arrayOf("*/*")) }
                     }
@@ -298,159 +353,157 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("MissingPermission")
     @Composable
-    private fun Setup(p: Panel, instruments: Boolean, selectPanel: (Boolean)->Unit, enabled: Boolean, pace: Pace, priority: Priority, settings: ()->Unit,
-                      start: (String,String,Boolean,Boolean,Boolean,Boolean)->Unit) {
+    private fun Setup(p: Panel,
+                      autoRecord: Boolean, setAutoRecord: (Boolean)->Unit,
+                      enabled: Boolean, selectedAddress: String,
+                      exportLog: (String)->Unit,
+                      onOpenFcan: ()->Unit,
+                      onScanFaults: ()->Unit,
+                      start: (String,String,Boolean,Boolean,Boolean,Boolean,Boolean)->Unit) {
         var menu by remember { mutableStateOf(false) }
-        var test by remember { mutableStateOf<String?>(null) }
-        val device=devices.find { it.address==address } ?: devices.firstOrNull()
-        if (test!=null && device!=null) {
-            val passive=test=="can"
-            AlertDialog(onDismissRequest={test=null},title={Text(if (passive) Ui.monitorCan else Ui.testPollingSpeed)},
-                text={Text(if (passive) Ui.onlyWhileParkedTwoPassesOf
-                    else Ui.parkWithTheIgnitionOnThe(pace.title) )},
-                confirmButton={TextButton(enabled=enabled,onClick={
-                    test=null
-                    start("",device.address,honda,false,!passive,passive)
-                }) { Text(Ui.start) }},dismissButton={TextButton(onClick={test=null}) { Text(Ui.cancel) }})
-        }
-        val permission=rememberLauncherForActivityResult(RequestPermission()) { refreshDevices(); menu=devices.isNotEmpty() }
+        val device=devices.find { it.address==selectedAddress }
+        val isVirtual=BuildConfig.DEBUG && selectedAddress==VIRTUAL_FK2_ADDRESS
+        val hasTarget=device!=null || isVirtual
+        val permission=rememberLauncherForActivityResult(RequestPermission()) { refreshDevices(); menu=devices.isNotEmpty() || BuildConfig.DEBUG }
         fun choose() {
-            if (!hasBt) permission.launch(BLUETOOTH_CONNECT) else {
-                refreshDevices()
-                menu=devices.isNotEmpty()
+            if (!hasBt && !BuildConfig.DEBUG) permission.launch(BLUETOOTH_CONNECT) else {
+                if (hasBt) refreshDevices()
+                menu=devices.isNotEmpty() || BuildConfig.DEBUG
             }
         }
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top=8.dp,bottom=16.dp),
-            verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top=4.dp,bottom=20.dp),
+            verticalArrangement=Arrangement.spacedBy(14.dp)) {
             if (p.displayStatus.isNotEmpty() || p.error.isNotEmpty())
                 Note(listOf(p.displayStatus,p.error).filter { it.isNotEmpty() }.joinToString(" · "),p.error.isNotEmpty())
             if (p.results.isNotEmpty()) TestResults(p)
-            Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                Text(Ui.connection,style=MaterialTheme.typography.headlineSmall,modifier=Modifier.padding(bottom=8.dp).semantics { heading() })
-                VehicleProfile(honda) { honda=it }
-                if (honda) {
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                        Text(if (instruments) Ui.civicDashboard else Ui.detailedDashboard,
-                            Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                        TextButton(enabled=enabled,onClick={ start("shift.tsv","",true,false,false,false) }) {
-                            Icon(Icons.Default.PlayArrow,null)
-                            Text(Ui.preview)
+            p.collectResult?.let { CollectResults(it, exportLog) }
+
+            // Hero M3 Connection Card
+            Surface(color=MaterialTheme.colorScheme.surfaceContainerHigh,shape=MaterialTheme.shapes.large,
+                modifier=Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                    Row(Modifier.fillMaxWidth().clickable(role=Role.Button) { honda=!honda },
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Small(Ui.vehicleProfile)
+                            Text(if (honda) "Civic 5D FK2 · i-SHIFT" else "OBD-II",
+                                style=MaterialTheme.typography.titleMedium)
                         }
+                        M3Pill(if (honda) "2007 · R18A2" else "OBD-II", tint, MaterialTheme.colorScheme.onSecondaryContainer)
                     }
-                    PanelStyle(instruments,selectPanel)
-                }
-                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(role=Role.Button,onClick=settings),
-                    verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(Ui.pollingSpeed,style=MaterialTheme.typography.titleMedium)
-                        Small(if (honda) "${pace.title} · ${priority.title}" else pace.title)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=blue)
-                }
-                HorizontalDivider(Modifier.padding(vertical=4.dp))
-                Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    Text("ELM327 · Bluetooth Classic",style=MaterialTheme.typography.titleMedium)
-                    Small(Ui.closeCarScannerBeforeConnecting)
-                }
-                if (warning.isNotEmpty()) Note(warning,denied)
-                Box {
-                    if (device==null) {
-                        Button(onClick={
-                            when {
-                                denied && !shouldShowRequestPermissionRationale(BLUETOOTH_CONNECT) ->
-                                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        "package:$packageName".toUri()))
-                                warning.isNotEmpty() && !denied -> startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                                else -> choose()
+                    HorizontalDivider()
+                    if (warning.isNotEmpty() && !BuildConfig.DEBUG) Note(warning,denied)
+                    Box {
+                        if (!hasTarget) {
+                            OutlinedButton(onClick={
+                                when {
+                                    denied && !shouldShowRequestPermissionRationale(BLUETOOTH_CONNECT) ->
+                                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            "package:$packageName".toUri()))
+                                    warning.isNotEmpty() && !denied -> startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                                    else -> choose()
+                                }
+                            }, shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)) {
+                                Icon(painterResource(R.drawable.bluetooth),null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(when {
+                                    denied -> Ui.allowAccess
+                                    warning.isNotEmpty() -> Ui.bluetoothSettings
+                                    else -> Ui.chooseAdapter
+                                })
                             }
-                        }, shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) {
-                            Icon(painterResource(R.drawable.bluetooth),null)
+                        } else Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+                            .clickable(role=Role.Button,onClick={ choose() }).padding(vertical=4.dp),
+                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            M3IconBox(bg=sheet,fg=blue) { Icon(painterResource(R.drawable.bluetooth),null,Modifier.size(20.dp)) }
+                            Column(Modifier.weight(1f)) {
+                                Text(if (isVirtual) Ui.virtualFk2Adapter else (device?.name ?: "ELM327"),
+                                    style=MaterialTheme.typography.titleSmall)
+                                Small(if (isVirtual) Ui.virtualFk2Subtitle else "${Ui.adapterVerifiedFk2} · •• ${device?.address?.takeLast(5).orEmpty()}")
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=muted)
+                        }
+                        DropdownMenu(expanded=menu,onDismissRequest={ menu=false }) {
+                            devices.forEach { d ->
+                                DropdownMenuItem(text={ Text((d.name ?: "Bluetooth")+"  ·  "+d.address.takeLast(5)) },
+                                    onClick={ address=d.address; menu=false })
+                            }
+                            if (BuildConfig.DEBUG) {
+                                DropdownMenuItem(text={ Text(Ui.virtualFk2Adapter) },
+                                    onClick={ address=VIRTUAL_FK2_ADDRESS; menu=false })
+                            }
+                        }
+                    }
+                    if (hasTarget) {
+                        Button(onClick={ start("",selectedAddress,honda,false,false,false,false) },enabled=enabled,
+                            shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) {
+                            Icon(painterResource(R.drawable.bluetooth),null,Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(when {
-                                denied -> Ui.allowAccess
-                                warning.isNotEmpty() -> Ui.bluetoothSettings
-                                else -> Ui.chooseAdapter
-                            })
+                            Text(Ui.connectMainActivity)
                         }
-                    } else OutlinedButton(onClick={ choose() },modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),
-                        shape=MaterialTheme.shapes.medium) {
-                        Text(device.name ?: "ELM327",Modifier.weight(1f),color=ink)
-                        Small("•• "+device.address.takeLast(5))
-                        Icon(Icons.Default.ArrowDropDown,null)
-                    }
-                    DropdownMenu(expanded=menu,onDismissRequest={ menu=false }) {
-                        devices.forEach { d -> DropdownMenuItem(text={ Text((d.name ?: "Bluetooth")+"  ·  "+d.address.takeLast(5)) },
-                            onClick={ address=d.address; menu=false }) }
-                    }
-                }
-                if (device!=null) {
-                    Button(onClick={ start("",device.address,honda,false,false,false) },enabled=enabled,
-                        shape=MaterialTheme.shapes.medium,modifier=Modifier.fillMaxWidth().heightIn(min=54.dp)) {
-                        Text(Ui.connectMainActivity)
-                    }
-                    TextButton(onClick={ start("",device.address,honda,true,false,false) },enabled=enabled,
-                        modifier=Modifier.align(Alignment.CenterHorizontally)) { Text(Ui.checkConnectionWhileParked) }
-                    OutlinedButton(onClick={test="speed"},enabled=enabled,modifier=Modifier.fillMaxWidth()) {
-                        Text(Ui.speedTest60S)
-                    }
-                    if (TripService.checkedAdapter?.first==device.address)
-                        OutlinedButton(onClick={test="can"},enabled=enabled,modifier=Modifier.fillMaxWidth()) {
-                            Text(Ui.testPassiveCan)
+                        Row(Modifier.fillMaxWidth().clickable(role=Role.Switch) { setAutoRecord(!autoRecord) }
+                            .heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(Ui.autoRecord,style=MaterialTheme.typography.titleSmall)
+                                Small(Ui.autoRecordSummary)
+                            }
+                            Switch(checked=autoRecord,onCheckedChange=setAutoRecord)
                         }
+                    }
                 }
             }
-            Column(Modifier.padding(top=8.dp)) {
-                Heading(Ui.withoutAnAdapter)
-                Spacer(Modifier.height(4.dp))
-                Small(Ui.sampleTripsFromACivicFk2)
-                Spacer(Modifier.height(12.dp))
-                Column(Modifier.fillMaxWidth().background(sheet,MaterialTheme.shapes.large).clip(MaterialTheme.shapes.large)
-                    .padding(horizontal=16.dp)) {
+
+            // Quick parked tools (2 clean M3 bento cards)
+            if (hasTarget) {
+                Text(Ui.quickToolsParked,style=MaterialTheme.typography.labelMedium,color=blue)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Surface(color=sheet,shape=MaterialTheme.shapes.large,
+                        modifier=Modifier.weight(1f).clip(MaterialTheme.shapes.large).clickable(enabled=enabled,onClick=onScanFaults)) {
+                        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                            M3IconBox { Icon(Icons.Default.Search,null,Modifier.size(20.dp)) }
+                            Text(Ui.scanFaultsTile,style=MaterialTheme.typography.titleSmall)
+                            Small(Ui.scanFaultsSub)
+                        }
+                    }
+                    Surface(color=sheet,shape=MaterialTheme.shapes.large,
+                        modifier=Modifier.weight(1f).clip(MaterialTheme.shapes.large).clickable(enabled=enabled,onClick=onOpenFcan)) {
+                        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                            M3IconBox(fg=mint) { Icon(painterResource(R.drawable.signal),null,Modifier.size(20.dp)) }
+                            Text(Ui.stream100HzTile,style=MaterialTheme.typography.titleSmall)
+                            Small(Ui.stream100HzSub)
+                        }
+                    }
+                }
+            }
+
+            // Demo drives without adapter
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.SpaceBetween) {
+                Text(Ui.tryWithoutAdapter,style=MaterialTheme.typography.labelMedium,color=blue)
+                Small(Ui.demoDrivesBadge)
+            }
+            Surface(color=sheet,shape=MaterialTheme.shapes.large,modifier=Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(horizontal=16.dp)) {
                     listOf(Ui.parked to "parking.tsv",Ui.dRManoeuvres to "shift.tsv").forEachIndexed { i,(title,file) ->
                         Row(Modifier.fillMaxWidth().clickable(enabled=enabled,role=Role.Button,onClickLabel=Ui.play) {
-                            start(file,"",true,false,false,false)
+                            start(file,"",true,false,false,false,false)
                         }.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                            Box(Modifier.size(44.dp).background(tint,CircleShape),contentAlignment=Alignment.Center) {
+                            Box(Modifier.size(40.dp).background(tint,CircleShape),contentAlignment=Alignment.Center) {
                                 Icon(Icons.Default.PlayArrow,null,tint=MaterialTheme.colorScheme.onSecondaryContainer)
                             }
                             Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
-                                Text(title,style=MaterialTheme.typography.titleMedium,color=ink)
+                                Text(title,style=MaterialTheme.typography.titleSmall,color=ink)
                                 Small(if (i==0) Ui.clutchAndTcmVoltage else Ui.threeDirectionChanges)
                             }
                             Small(if (i==0) "0:24" else "1:34")
                         }
-                        if (i==0) HorizontalDivider(Modifier.padding(start=56.dp))
+                        if (i==0) HorizontalDivider(Modifier.padding(start=52.dp))
                     }
                 }
             }
             Small(Ui.onlyOperateRecordingControlsWhileParked)
         }
-    }
-}
-
-@Composable private fun VehicleProfile(honda: Boolean, select: (Boolean)->Unit) {
-    val labels=listOf("Honda FK2","OBD-II")
-    Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Text(Ui.vehicleProfile,style=MaterialTheme.typography.titleMedium)
-        if (compactText()) {
-            Column(Modifier.selectableGroup()) {
-                labels.forEachIndexed { i,title ->
-                    val selected=honda==(i==0)
-                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).selectable(selected,role=Role.RadioButton,
-                        onClick={ select(i==0) }),verticalAlignment=Alignment.CenterVertically) {
-                        RadioButton(selected,onClick=null)
-                        Text(title,Modifier.padding(start=12.dp))
-                    }
-                }
-            }
-        } else SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            labels.forEachIndexed { i,title ->
-                SegmentedButton(selected=honda==(i==0),onClick={ select(i==0) },
-                    shape=SegmentedButtonDefaults.itemShape(i,labels.size,MaterialTheme.shapes.medium),
-                    modifier=Modifier.heightIn(min=48.dp)) { Text(title) }
-            }
-        }
-        Small(if (honda) Ui.value2007Civic5DEngineAndI else Ui.standardEngineParameters)
     }
 }
 
@@ -473,6 +526,31 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable private fun CollectResults(summary: CollectSummary, exportLog: (String)->Unit) {
+    Sheet {
+        Text("${Ui.collectDone} · ${summary.bus}",style=MaterialTheme.typography.titleMedium)
+        summary.items.forEachIndexed { idx,item ->
+            if (idx>0) HorizontalDivider()
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                Text(if (item.ok) "✓" else "—",color=if (item.ok) mint else accent,
+                    style=MaterialTheme.typography.titleMedium)
+                Column(Modifier.weight(1f)) {
+                    Text(item.label,style=MaterialTheme.typography.bodyMedium)
+                    Small(item.detail)
+                }
+            }
+        }
+        if (summary.logSaved) {
+            Small(Ui.collectSavedHint)
+            if (summary.logFile.isNotEmpty()) Button(onClick={ exportLog(summary.logFile) },
+                modifier=Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium) {
+                Text(Ui.exportElmLog)
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun Trips(files: List<File>?,active: Boolean,library: TripLibrary,decoder: Decoder,play: (File,Long)->Unit,save: (File)->Unit,
     importing: Boolean,result: String, load: ()->Unit) {
@@ -481,7 +559,7 @@ class MainActivity : ComponentActivity() {
     val favoriteNames=remember(files,stars) { files.orEmpty().filter { library.favorite(it.name) }.map { it.name }.toSet() }
     val filtered=files.orEmpty().filter { when(tab) {
         0 -> it.name.startsWith("FK2-") || it.name.startsWith("OBD-")
-        1 -> it.name.startsWith("Replay-")
+        1 -> it.name.startsWith("Replay-") || it.name.startsWith("FCAN-")
         2 -> it.name.startsWith("ELM-")
         else -> it.name in favoriteNames
     } }
