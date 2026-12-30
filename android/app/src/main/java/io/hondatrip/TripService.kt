@@ -326,6 +326,7 @@ class TripService : Service() {
             val prefs=getSharedPreferences("display",MODE_PRIVATE)
             val pace=Pace.valueOf(prefs.getString("pace",null) ?: Pace.NORMAL.name)
             val priority=Priority.from(prefs.getString("priority",null))
+            val customGroups=decodeCustomGroups(prefs.getString("custom_groups",null))
             val autoRecord=prefs.getBoolean("auto_record",false)
             if (!probe && !collect && !benchmark) vehicle=VehicleSession()
             val poll=Polling(decoder,honda,wire,::now,::accept,{
@@ -339,7 +340,7 @@ class TripService : Service() {
                 faults = result
                 faultRequest.set(false)
                 publish()
-            })
+            },customGroups)
             if (scanOnly) {
                 poll.scanFaults { running }
                 if (running) checkedAdapter=address to poll.canProtocol
@@ -491,7 +492,14 @@ class TripService : Service() {
             return
         }
         // Keep diagnostic transactions out of recordings, replay and cadence metrics.
-        if (s.request=="03" || s.request=="07" || s.request.startsWith("1902") || s.request in listOf("2224F0","2224F8","222400","2224D4")) {
+        if (s.request=="2224D4") {
+            if (!replay && s.status=="OK" && s.start >= (journal?.since ?: Long.MAX_VALUE)) {
+                journal?.append(s.copy(status="RAW"))
+                if (recordingStart<0) recordingStart=s.end
+            }
+            return
+        }
+        if (s.request=="03" || s.request=="07" || s.request.startsWith("1902") || s.request in listOf("2224F0","2224F8","222400")) {
             return
         }
         test?.accept(s)

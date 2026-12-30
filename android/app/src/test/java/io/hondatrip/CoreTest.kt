@@ -171,11 +171,15 @@ class CoreTest {
                 for (suffix in listOf("","0C","2480")) assertEquals(prefix+suffix=="03",allowed(prefix+suffix,true,decoder))
         }
 
-        fun simulate(honda: Boolean, protocol: String, rejectHeader: Boolean = false) {
+        fun simulate(honda: Boolean, protocol: String, rejectHeader: Boolean = false, priority: Priority = Priority.FULL) {
             val extended = protocol in listOf("7","9")
             val physical = honda && extended
             val rx = if (extended) "18DAF110" else "7E8"
-            val expected = if (physical && !rejectHeader) basic+(gearbox+engine).map { "22$it" } else basic
+            val expected = when {
+                !physical || rejectHeader -> basic
+                priority == Priority.DAILY -> setOf("0100","010C","2224D1") + hybridFastQueries + hybridSlowQueries
+                else -> setOf("0100","010C","0106","0107") + (gearbox+engine).map { "22$it" }
+            }
             val adapter = setup.toMutableSet()
             if (physical) adapter.addAll(headers)
             if (rejectHeader) adapter.addAll(listOf("ATD","ATSP$protocol"))
@@ -217,8 +221,8 @@ class CoreTest {
                 }
             }
             Wire(input,output,Closeable {}).use {
-                Polling(decoder,honda,it,System::currentTimeMillis,{},{},Pace.FAST).run(false) {
-                    count < 150 && !seen.containsAll(expected)
+                Polling(decoder,honda,it,System::currentTimeMillis,{},{},Pace.FAST,priority).run(false) {
+                    count < 180 && !seen.containsAll(expected)
                 }
             }
             assertTrue(seen.containsAll(setup))
@@ -226,7 +230,8 @@ class CoreTest {
             assertEquals(rejectHeader,"ATD" in seen)
             if (rejectHeader) assertTrue("ATSP$protocol" in seen)
         }
-        simulate(true,"7")
+        simulate(true,"7",priority=Priority.FULL)
+        simulate(true,"7",priority=Priority.DAILY)
         simulate(false,"7")
         simulate(true,"6")
         simulate(true,"9",rejectHeader=true)

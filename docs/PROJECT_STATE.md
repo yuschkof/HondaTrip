@@ -1,6 +1,6 @@
 # Состояние H-Shift
 
-Рабочий срез [1.6.2](../android/releases/1.6.2.md), `versionCode 11` в `main`. Стабильный выпуск — [1.5.0](https://github.com/yuschkof/HondaTrip/releases/tag/v1.5.0). Перед новой задачей сравни `git log -1 --oneline` и `git status -sb` с этим срезом. Статус выпуска проверяй в GitHub Releases. Наличие файла в [android/releases/](../android/releases/) само по себе не означает публикацию.
+Рабочий срез [1.6.3](../android/releases/1.6.3.md), `versionCode 12` в `main` (предварительная версия). Стабильный выпуск — [1.6.2](https://github.com/yuschkof/HondaTrip/releases/tag/v1.6.2). Перед новой задачей сравни `git log -1 --oneline` и `git status -sb` с этим срезом. Статус выпуска проверяй в GitHub Releases. Наличие файла в [android/releases/](../android/releases/) само по себе не означает публикацию.
 
 ## Локальное исследование i-SHIFT
 

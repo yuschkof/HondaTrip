@@ -134,17 +134,104 @@ import androidx.compose.ui.unit.sp
     }
 }
 
-@Composable internal fun PaceSettings(pace: Pace,priority: Priority,honda: Boolean,active: Boolean,
-    save: (Pace,Priority)->Unit,close: ()->Unit) {
+@Composable internal fun PaceSettings(
+    pace: Pace,
+    priority: Priority,
+    customGroups: Set<PollGroup>,
+    honda: Boolean,
+    active: Boolean,
+    save: (Pace, Priority, Set<PollGroup>) -> Unit,
+    close: () -> Unit
+) {
     var tempo by rememberSaveable { mutableStateOf(pace) }
     var order by rememberSaveable { mutableStateOf(priority) }
+    var selectedGroups by rememberSaveable { mutableStateOf(encodeCustomGroups(customGroups)) }
+    val groupSet = remember(selectedGroups) { decodeCustomGroups(selectedGroups) }
+    val estimate = remember(order, groupSet) { estimatePollProfile(order, groupSet) }
+    val hzText = remember(estimate.coreHz, english) { "%.1f".format(uiLocale, estimate.coreHz) }
     BackHandler { close() }
     Surface(color=paper,modifier=Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding().padding(horizontal=16.dp)) {
-            EditorHeader(Ui.pollingSpeed,close,{save(tempo,order)},true)
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=20.dp),
+            EditorHeader(Ui.pollPresetTitle,close,{ save(tempo, order, groupSet) },true)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=24.dp),
                 verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                if (active) Small(Ui.changesApplyTheNextTimeYou)
+                if (active) Note(Ui.changesApplyTheNextTimeYou)
+
+                if (honda) {
+                    Surface(color=MaterialTheme.colorScheme.surfaceContainerHigh,shape=MaterialTheme.shapes.large,
+                        modifier=Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.SpaceBetween) {
+                                Text(order.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+                                M3Pill(Ui.shortHzPill(hzText), mintContainer, mint)
+                            }
+                            Text(Ui.estimatedRateLine(hzText, estimate.activeBlocks, estimate.syncPair),
+                                style=MaterialTheme.typography.bodySmall,color=ink)
+                            Small(Ui.duplicateObdRemovedNote)
+                        }
+                    }
+
+                    Sheet {
+                        Heading(Ui.pollPresetTitle)
+                        Column(Modifier.selectableGroup()) {
+                            Priority.entries.forEachIndexed { i,item ->
+                                if (i>0) HorizontalDivider()
+                                val itemEst = estimatePollProfile(item, groupSet)
+                                val itemHz = "%.1f".format(uiLocale, itemEst.coreHz)
+                                Row(Modifier.fillMaxWidth().heightIn(min=56.dp)
+                                    .selectable(order==item,role=Role.RadioButton,onClick={ order=item })
+                                    .padding(vertical=11.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    RadioButton(order==item,onClick=null)
+                                    Column(Modifier.padding(start=12.dp).weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                                        Row(verticalAlignment=Alignment.CenterVertically,
+                                            horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                            Text(item.title,style=MaterialTheme.typography.titleSmall,
+                                                color=if (order==item) blue else ink)
+                                            if (item==Priority.DAILY) M3Pill(Ui.recommendedBadge, tint, MaterialTheme.colorScheme.onSecondaryContainer)
+                                        }
+                                        Small(item.hint)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(Ui.shortHzPill(itemHz),style=MaterialTheme.typography.labelMedium,
+                                        color=if (order==item) blue else muted)
+                                }
+                            }
+                        }
+                    }
+
+                    if (order==Priority.CUSTOM) {
+                        Sheet {
+                            Heading(Ui.customGroupsHeading)
+                            Small(Ui.selectAtLeastOneGroup)
+                            PollGroup.entries.forEachIndexed { i,grp ->
+                                if (i>0) HorizontalDivider()
+                                val checked = grp in groupSet
+                                val canUncheck = groupSet.size > 1
+                                Row(Modifier.fillMaxWidth().heightIn(min=54.dp)
+                                    .clickable(role=Role.Switch) {
+                                        val next = if (checked) {
+                                            if (canUncheck) groupSet - grp else groupSet
+                                        } else groupSet + grp
+                                        selectedGroups = encodeCustomGroups(next)
+                                    }.padding(vertical=8.dp),
+                                    verticalAlignment=Alignment.CenterVertically,
+                                    horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                                        Text(grp.title,style=MaterialTheme.typography.titleSmall,
+                                            color=if (checked) ink else muted)
+                                        Small(grp.detail)
+                                    }
+                                    Switch(checked=checked,onCheckedChange={ on ->
+                                        val next = if (on) groupSet + grp else if (canUncheck) groupSet - grp else groupSet
+                                        selectedGroups = encodeCustomGroups(next)
+                                    })
+                                }
+                            }
+                        }
+                    }
+                } else Small(Ui.groupPriorityIsAvailableInThe)
+
                 Sheet {
                     Heading(Ui.requestRate)
                     if (compactText()) Column(Modifier.selectableGroup()) {
@@ -168,16 +255,6 @@ import androidx.compose.ui.unit.sp
                     if (tempo==Pace.FAST) Text(Ui.higherCanLoadTestWhileParked,
                         style=MaterialTheme.typography.bodySmall,color=accent)
                 }
-                if (honda) Sheet {
-                    Heading(Ui.priority)
-                    Column(Modifier.selectableGroup()) {
-                        Priority.entries.forEachIndexed { i,item ->
-                            if (i>0) HorizontalDivider()
-                            RadioOption(item.title,item.hint,order==item) { order=item }
-                        }
-                    }
-                }
-                else Small(Ui.groupPriorityIsAvailableInThe)
                 Small(Ui.theRateDependsOnTheAdapter)
                 Small(Ui.chooseAnAdapterOnTheDashboard)
             }

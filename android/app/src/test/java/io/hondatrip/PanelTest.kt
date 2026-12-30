@@ -125,16 +125,17 @@ class PanelTest {
 
     @Test fun planPairsAndCoversAllQueries() {
         val queries=obd.keys.toList()+decoder.dids.keys.map { "22$it" }
-        val plan=pollPlan(queries,decoder)
-        assertEquals(queries.toSet(),plan.toSet())
-        assertEquals(82,plan.size)
-        assertEquals(4,plan.count { it=="222661" })
-        assertTrue(plan.count { it=="222666" } > plan.count { it=="222665" })
-        assertTrue(plan.count { it=="222490" } >= plan.count { it=="222666" })
-        assertTrue(plan.withIndex().filter { it.value=="222480" }.all { plan[it.index+1]=="222610" })
+        val hybrid=pollPlan(queries,decoder,Priority.DAILY)
+        assertEquals((hybridFastQueries + hybridSlowQueries).toSet(),hybrid.toSet())
+        assertTrue(hybrid.withIndex().filter { it.value=="222480" }.all { hybrid[it.index+1]=="222610" })
+        assertFalse("010C" in hybrid)
+        val full=pollPlan(queries,decoder,Priority.FULL)
+        assertEquals(decoder.dids.keys.map { "22$it" }.toSet() + fk2AllowedObdPids,full.toSet())
+        assertTrue(full.count { it=="222490" } > full.count { it=="222665" })
+        assertTrue(full.withIndex().filter { it.value=="222480" }.all { full[it.index+1]=="222610" })
         assertEquals(listOf("010C"),pollPlan(listOf("010C"),decoder))
-        val filtered = Rotation(emptyList(),plan)
-        repeat(plan.size) { assertNotEquals("222610",filtered.next(setOf("222610"))) }
+        val filtered = Rotation(emptyList(),hybrid)
+        repeat(hybrid.size) { assertNotEquals("222610",filtered.next(setOf("222610"))) }
     }
 
     @Test fun backoffAndLimits() {

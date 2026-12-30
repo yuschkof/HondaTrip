@@ -12,7 +12,8 @@ class Polling(
     private val vehicle: VehicleSession? = null,
     private val publishVehicle: () -> Unit = {},
     private val takeFaultRequest: () -> Boolean = { false },
-    private val onFaults: (FaultRead) -> Unit = {}
+    private val onFaults: (FaultRead) -> Unit = {},
+    private val customGroups: Set<PollGroup> = defaultCustomGroups
 ) {
     private var target: Target? = null
     private var engine: Target? = null
@@ -297,15 +298,23 @@ class Polling(
             progress(Ui.checkComplete(bus))
             return
         }
-        val queries = pids.toMutableList()
-        if (useHonda) queries += decoder.dids.keys.map { "22$it" }
         val cadence = Cadence(pace)
         hondaActive=useHonda && engine!=null
         if (hondaActive && active()) {
             vehicle?.let { session -> runCatching { readTcmPassportAndActuators(session, active) } }
+            if (priority in listOf(Priority.DAILY, Priority.SHIFT) && "2224D1" !in disabled && active()) {
+                runCatching { read("2224D1") }
+            }
         }
+        val queries = if (hondaActive) {
+            buildList {
+                addAll(pids.filter { it in fk2AllowedObdPids })
+                addAll(decoder.dids.keys.map { "22$it" })
+                if (priority == Priority.CUSTOM && PollGroup.ACTUATORS_24D4 in customGroups) add("2224D4")
+            }
+        } else pids.toList()
         val rotation = if (hondaActive) {
-            Rotation(emptyList(),pollPlan(queries,decoder,priority))
+            Rotation(emptyList(),pollPlan(queries,decoder,priority,customGroups))
         } else {
             val (fast,slow) = pids.partition { it in listOf("010C","010D","0105") }
             Rotation(fast,slow)
@@ -332,8 +341,18 @@ class Polling(
                 continue
             }
             val q = rotation.next(disabled) ?: error(Ui.noSupportedGroups)
-            val result = read(q)
-            if (result.data!=null) {
+            val result = if (q == "2224D4") {
+                val raw24d4 = exchangeReadOnly("2224D4", UnverifiedProbe.tcmTarget)
+                if (raw24d4.status == "OK") {
+                    parseActuator24D4(raw24d4.payload, raw24d4.received)?.let { snap ->
+                        vehicle?.updateTcm(null, snap)
+                        publishVehicle()
+                    }
+                }
+                raw24d4
+            } else read(q)
+            val ok = if (q == "2224D4") result.status == "OK" else result.data != null
+            if (ok) {
                 consecutive=0
                 failures.remove(q)
             } else {
@@ -342,7 +361,7 @@ class Polling(
                 if (n>=2 || result.payload.startsWith("7F") || result.status.contains("Маска")) disabled+=q
                 if (++consecutive>=12) error(Ui.noResponseCheckAdapterAndIgnition)
             }
-            if (cadence.observe(result.data != null))
+            if (cadence.observe(ok))
                 progress(Ui.gentleAutomaticallySlowedAfterErrors)
             Thread.sleep(cadence.pace.delay(result.end-result.start))
         }

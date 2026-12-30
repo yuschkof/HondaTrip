@@ -113,4 +113,48 @@ class FcanStreamTest {
             tmp.deleteRecursively()
         }
     }
+
+    @Test fun customPresetLogs24d4RawRowCompatibleWithImportTrip() {
+        val archiveLines = File(dir, "parking.tsv").readLines()
+        val sim = VirtualElm(decoder, archiveLines)
+        val emitted = mutableListOf<Sample>()
+        val vehicle = VehicleSession()
+        var steps = 0
+        val custom = setOf(PollGroup.ISHIFT_CORE, PollGroup.ACTUATORS_24D4)
+        sim.openWire().use { wire ->
+            Polling(
+                decoder = decoder, honda = true, wire = wire,
+                clock = { System.currentTimeMillis() },
+                emit = { emitted += it },
+                progress = {},
+                pace = Pace.FAST,
+                priority = Priority.CUSTOM,
+                vehicle = vehicle,
+                customGroups = custom
+            ).run(probeOnly = false) { steps++ < 18 }
+        }
+        val d4Samples = emitted.filter { it.request == "2224D4" && it.status == "OK" }
+        assertTrue("Expected 2224D4 samples in custom loop", d4Samples.size >= 2)
+        assertEquals(11.30, vehicle.snapshot().actuators?.clutchMaxMm!!, 0.005)
+        // Verify FK2-*.csv containing a RAW 2224D4 row imports cleanly without breaking TripImport.
+        val tmp = Files.createTempDirectory("raw-24d4-import").toFile()
+        try {
+            val j = Journal(tmp, "FK2", decoder.profile, decoder.columns, 0L)
+            val ok2480 = emitted.first { it.request == "222480" && it.data != null }
+            j.append(ok2480)
+            j.append(d4Samples.first().copy(status = "RAW"))
+            j.finish()
+            val saved = tmp.listFiles()!!.single()
+            val importDir = Files.createTempDirectory("raw-24d4-dest").toFile()
+            try {
+                assertTrue(importTrip(importDir, saved.name, saved.inputStream(), decoder))
+                val imported = importDir.listFiles()!!.single().readLines()
+                assertTrue(imported.any { ",2224D4,6224D4" in it && ",RAW," in it })
+            } finally {
+                importDir.deleteRecursively()
+            }
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
 }

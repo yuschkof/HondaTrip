@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
         var paceDialog by rememberSaveable { mutableStateOf(false) }
         var pace by remember { mutableStateOf(Pace.valueOf(prefs.getString("pace",null) ?: Pace.NORMAL.name)) }
         var priority by remember { mutableStateOf(Priority.from(prefs.getString("priority",null))) }
+        var customGroups by remember { mutableStateOf(decodeCustomGroups(prefs.getString("custom_groups",null))) }
         var p by remember { mutableStateOf(TripService.panel) }
         var time by remember { mutableLongStateOf(now()) }
         var page by rememberSaveable { mutableIntStateOf(0) }
@@ -217,10 +218,15 @@ class MainActivity : ComponentActivity() {
         }
         val pages=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         if (paceDialog) {
-            PaceSettings(pace,priority,honda,p.active,{ tempo,order ->
+            PaceSettings(pace,priority,customGroups,honda,p.active,{ tempo,order,groups ->
                 pace=tempo
                 priority=order
-                prefs.edit { putString("pace",tempo.name); putString("priority",order.name) }
+                customGroups=groups
+                prefs.edit {
+                    putString("pace",tempo.name)
+                    putString("priority",order.name)
+                    putString("custom_groups",encodeCustomGroups(groups))
+                }
                 paceDialog=false
             },{ paceDialog=false })
             return
@@ -325,14 +331,16 @@ class MainActivity : ComponentActivity() {
                                 onStop={ TripService.instance?.disconnect() },
                                 onExport={ name -> save=name; export.launch(name) })
                             else if (p.active) Dashboard(p,time,layout,lookup) { editor=true }
-                            else Setup(p,autoRecord,::switchAutoRecord,recovered && !importing,selectedAddress,
+                            else Setup(p,autoRecord,::switchAutoRecord,priority,customGroups,
+                                onOpenPolling={ paceDialog=true },
+                                recovered && !importing,selectedAddress,
                                 { logName -> save=logName; export.launch(logName) },
                                 onOpenFcan={ page=3; analysisView=AnalysisView.FCAN },
                                 onScanFaults={ start("",selectedAddress,honda,scan=true) }) {
                                 source,addr,profile,probe,test,passive,collect -> start(source,addr,profile,probe,test,passive,collect)
                             }
                         1 -> Sensors(decoder,p,time,honda)
-                        4 -> SettingsPage(instruments,::switchPanel,autoRecord,::switchAutoRecord,mode,languageOverride(),pace,priority,honda,
+                        4 -> SettingsPage(instruments,::switchPanel,autoRecord,::switchAutoRecord,mode,languageOverride(),pace,priority,customGroups,honda,
                             selectedAddress.isNotEmpty(),p.active,
                             onCollect={ start("",selectedAddress,honda,collect=true) },
                             onProbe={ start("",selectedAddress,honda,probe=true) },
@@ -355,6 +363,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Setup(p: Panel,
                       autoRecord: Boolean, setAutoRecord: (Boolean)->Unit,
+                      priority: Priority, customGroups: Set<PollGroup>,
+                      onOpenPolling: ()->Unit,
                       enabled: Boolean, selectedAddress: String,
                       exportLog: (String)->Unit,
                       onOpenFcan: ()->Unit,
@@ -449,6 +459,23 @@ class MainActivity : ComponentActivity() {
                                 Small(Ui.autoRecordSummary)
                             }
                             Switch(checked=autoRecord,onCheckedChange=setAutoRecord)
+                        }
+                        if (honda) {
+                            HorizontalDivider()
+                            val est = estimatePollProfile(priority, customGroups)
+                            val hz = "%.1f".format(uiLocale, est.coreHz)
+                            Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                                .clickable(role=Role.Button,onClick=onOpenPolling)
+                                .heightIn(min=46.dp).padding(vertical=4.dp),
+                                verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                Column(Modifier.weight(1f)) {
+                                    Small(Ui.pollPresetTitle)
+                                    Text("${priority.title} · ${Ui.shortHzPill(hz)}",
+                                        style=MaterialTheme.typography.titleSmall,color=blue)
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,tint=muted)
+                            }
                         }
                     }
                 }

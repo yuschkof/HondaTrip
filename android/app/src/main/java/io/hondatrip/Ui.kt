@@ -1197,4 +1197,51 @@ internal object Ui {
     val gearboxSectionTitle get() = if (english) "i-SHIFT Gearbox" else "Коробка i-SHIFT"
     val engineArchiveSectionTitle get() = if (english) "Engine & archive" else "Двигатель и архив"
     val shiftsAndFcanSub get() = if (english) "24D5 shift times and 100 Hz capture" else "Времена 24D5 и захват 100 Гц"
+
+    // Polling presets and custom group selector (1.6.3)
+    val hybridPreset get() = if (english) "Hybrid · Checkup" else "Гибрид · Чекап"
+    val hybridPresetHint get() = if (english)
+        "Engine + i-SHIFT sync (~1.2 Hz) plus oil, misfires, lambda, knock and shift times."
+        else "Синхронно мотор + i-SHIFT (~1,2 Гц) + масло, пропуски, смесь, детонация и переключения."
+    val iShiftOnlyPreset get() = if (english) "i-SHIFT only" else "Только i-SHIFT"
+    val iShiftOnlyPresetHint get() = if (english)
+        "Max detail for clutch, slip and shifts (~1.9 Hz) without engine queries."
+        else "Макс. чёткость сцепления и переключений (~1,9 Гц) без опроса двигателя."
+    val engineOnlyPreset get() = if (english) "Engine only" else "Только двигатель"
+    val engineOnlyPresetHint get() = if (english)
+        "Focus on R18A2 (~1.6 Hz): RPM, throttle, lambda, knock, misfires, oil and trims."
+        else "Фокус на R18A2 (~1,6 Гц): обороты, дроссель, лямбда, детонация, пропуски, масло."
+    val fullPreset get() = if (english) "Full (all blocks)" else "Полный (все блоки)"
+    val fullPresetHint get() = if (english)
+        "All 22 FK2 blocks plus fuel trims (no duplicate OBD PIDs). Includes A/C and cruise."
+        else "Все 22 блока FK2 и коррекции смеси (без дублей OBD). Включая климат и круиз."
+    val customPreset get() = if (english) "Custom set" else "Свой набор"
+    val customPresetHint get() = if (english)
+        "Pick only the sensor groups you need for this trip."
+        else "Выбери только нужные группы датчиков под конкретную задачу."
+    val pollPresetTitle get() = if (english) "Polling preset" else "Режим опроса и записи"
+    val recommendedBadge get() = if (english) "Recommended" else "Рекомендуем"
+    val customGroupsHeading get() = if (english) "Sensor groups to record" else "Группы датчиков для записи"
+    val selectAtLeastOneGroup get() = if (english) "Keep at least one group selected." else "Оставь хотя бы одну группу."
+    fun estimatedRateLine(hz: String, blocks: Int, sync: Boolean) = if (english)
+        "~$hz Hz · $blocks blocks${if (sync) " · ~0.16 s engine/i-SHIFT sync" else ""}"
+        else "~$hz Гц · $blocks блоков${if (sync) " · ~0,16 с синхр. мотор/коробка" else ""}"
+    fun shortHzPill(hz: String) = if (english) "~$hz Hz" else "~$hz Гц"
+    val groupIshiftCore get() = if (english) "Clutch, gear & slip (fast)" else "Сцепление, передача и пробуксовка"
+    val groupIshiftCoreDetail get() = if (english) "2490 · 24D0 · 2480 — actuator, torque, CLTMP, VBAMT, wheels" else "2490 · 24D0 · 2480 — актуатор, момент, нагрев, питание, колёса"
+    val groupIshiftHealth get() = if (english) "Shift times, friction & forks" else "Переключения, трение и вилки"
+    val groupIshiftHealthDetail get() = if (english) "24D5 · 24D3 · 24D1 — shift durations, FRCOEF, neutral width" else "24D5 · 24D3 · 24D1 — длительность переключений, трение, вилки"
+    val groupEngineCore get() = if (english) "Engine core & voltage (fast)" else "Двигатель: база и напряжение"
+    val groupEngineCoreDetail get() = if (english) "2610 — RPM, throttle, timing, injection, MAP/MAF, ECT, FI_VB" else "2610 — обороты, дроссель, УОЗ, впрыск, нагрузка, ECT, FI_VB"
+    val groupEngineHealth get() = if (english) "Oil, misfires & LTFT (Diary)" else "Масло, пропуски и LTFT (Дневник)"
+    val groupEngineHealthDetail get() = if (english) "2666 · 2663 · 2661 · 0107 — oil level/temp, cylinders 1–4, OPSWR" else "2666 · 2663 · 2661 · 0107 — уровень/темп. масла, цилиндры 1–4, OPSWR"
+    val groupEngineMixture get() = if (english) "Lambda, VTEC & knock" else "Смесь, дроссель, VTEC и детонация"
+    val groupEngineMixtureDetail get() = if (english) "2611 · 2612 · 2662 · 2660 · 0106 — AFR, EOP, KNRTD, catalyst, STFT" else "2611 · 2612 · 2662 · 2660 · 0106 — лямбда, EOP, детонация, кат, STFT"
+    val groupExtras get() = if (english) "A/C, cruise & secondary" else "Климат, круиз и второстепенное"
+    val groupExtrasDetail get() = if (english) "2613 · 2664 · 2668 · 266F · 2481 · 24D2 · 2665 · 2670" else "2613 · 2664 · 2668 · 266F · 2481 · 24D2 · 2665 · 2670"
+    val groupActuators24d4 get() = if (english) "Shift/Select actuators 24D4 (raw)" else "Приводы Shift/Select 24D4 (сырой лог)"
+    val groupActuators24d4Detail get() = if (english) "Read-only 22 24 D4 saved to CSV for motor current & fork analysis" else "Только чтение 22 24 D4 в CSV для анализа токов моторов и вилок"
+    val duplicateObdRemovedNote get() = if (english)
+        "Duplicate standard OBD-II PIDs are automatically skipped in FK2 mode so ELM327 spends time only on useful blocks."
+        else "Дублирующие стандартные OBD-II PID в режиме FK2 отключены автоматически — ELM327 не тратит на них время."
 }

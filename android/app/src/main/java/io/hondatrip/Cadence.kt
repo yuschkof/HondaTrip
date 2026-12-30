@@ -10,63 +10,204 @@ enum class Pace(private val titleText: () -> String, val pause: Long, val minimu
     fun delay(duration: Long) = maxOf(pause, minimum-duration)
 }
 
+enum class PollGroup(
+    val queries: List<String>,
+    val fast: Boolean,
+    private val titleText: () -> String,
+    private val detailText: () -> String
+) {
+    ISHIFT_CORE(
+        listOf("222490", "2224D0", "222480"), fast = true,
+        { Ui.groupIshiftCore }, { Ui.groupIshiftCoreDetail }
+    ),
+    ISHIFT_HEALTH(
+        listOf("2224D5", "2224D3", "2224D1"), fast = false,
+        { Ui.groupIshiftHealth }, { Ui.groupIshiftHealthDetail }
+    ),
+    ENGINE_CORE(
+        listOf("222610"), fast = true,
+        { Ui.groupEngineCore }, { Ui.groupEngineCoreDetail }
+    ),
+    ENGINE_HEALTH(
+        listOf("222666", "222663", "222661", "0107"), fast = false,
+        { Ui.groupEngineHealth }, { Ui.groupEngineHealthDetail }
+    ),
+    ENGINE_MIXTURE(
+        listOf("222611", "222612", "222662", "222660", "0106"), fast = false,
+        { Ui.groupEngineMixture }, { Ui.groupEngineMixtureDetail }
+    ),
+    EXTRAS(
+        listOf("222613", "222664", "222668", "22266F", "222481", "2224D2", "222665", "222670"), fast = false,
+        { Ui.groupExtras }, { Ui.groupExtrasDetail }
+    ),
+    ACTUATORS_24D4(
+        listOf("2224D4"), fast = false,
+        { Ui.groupActuators24d4 }, { Ui.groupActuators24d4Detail }
+    );
+
+    val title get() = titleText()
+    val detail get() = detailText()
+}
+
+internal val defaultCustomGroups: Set<PollGroup> = setOf(
+    PollGroup.ISHIFT_CORE,
+    PollGroup.ISHIFT_HEALTH,
+    PollGroup.ENGINE_CORE,
+    PollGroup.ENGINE_HEALTH
+)
+
+internal fun encodeCustomGroups(groups: Set<PollGroup>): String =
+    (groups.ifEmpty { defaultCustomGroups }).joinToString(",") { it.name }
+
+internal fun decodeCustomGroups(raw: String?): Set<PollGroup> {
+    if (raw.isNullOrBlank()) return defaultCustomGroups
+    val parsed = raw.split(',').mapNotNull { token ->
+        PollGroup.entries.find { it.name == token.trim() }
+    }.toSet()
+    return parsed.ifEmpty { defaultCustomGroups }
+}
+
 enum class Priority(private val titleText: () -> String, private val hintText: () -> String) {
-    DAILY({ Ui.everyday },{ Ui.pollAllSensorsInSequence }),
-    SHIFT({ "i-SHIFT" },{ Ui.prioritiseGearActuatorAndSlip }),
-    ENGINE({ Ui.engine },{ Ui.prioritiseRpmThrottleAndMixture }),
-    BOTH({ Ui.gearboxEngine },{ Ui.readSixKeyGroupsEachCycle });
+    DAILY({ Ui.hybridPreset }, { Ui.hybridPresetHint }),
+    SHIFT({ Ui.iShiftOnlyPreset }, { Ui.iShiftOnlyPresetHint }),
+    ENGINE({ Ui.engineOnlyPreset }, { Ui.engineOnlyPresetHint }),
+    FULL({ Ui.fullPreset }, { Ui.fullPresetHint }),
+    CUSTOM({ Ui.customPreset }, { Ui.customPresetHint });
 
     val title get() = titleText()
     val hint get() = hintText()
 
     companion object {
-        fun from(key: String?) = entries.find { it.name==key } ?: DAILY
+        fun from(key: String?): Priority = when (key) {
+            "BOTH" -> DAILY
+            else -> entries.find { it.name == key } ?: DAILY
+        }
     }
 }
 
-// Keep clutch, gear and the two engine speed readings together. Alternate secondary
-// engine groups and rotate all background queries even with missing ECUs.
-internal fun pollPlan(queries: List<String>, decoder: Decoder, priority: Priority=Priority.DAILY): List<String> {
-    if (priority!=Priority.DAILY && queries.any { it.startsWith("22") }) {
-        val shift=listOf("222490","2224D0","222480").filter { it in queries }
-        val engine=listOf("222610","222612","222611").filter { it in queries }
-        val thermal=listOf("222666","222661").filter { it in queries }
-        val rest=queries-shift.toSet()-engine.toSet()-thermal.toSet()
-        // One background slot per lap in BOTH. Align the thermal rotation with the
-        // cycle boundary, including when one of the two groups is unavailable.
-        val both=priority==Priority.BOTH
-        val rounds=if (both) maxOf(4,(rest.size+3)/4*4) else 8
-        return buildList {
-            repeat(rounds) { i ->
-                val (box,fi)=rest.subList(i*rest.size/rounds,(i+1)*rest.size/rounds)
-                    .partition { decoder.dids[it.drop(2)]?.tx=="18DA1EF1" }
-                addAll(box)
-                repeat(if (priority==Priority.SHIFT) 3 else 1) { addAll(shift) }
-                addAll(engine)
-                addAll(fi)
-                if (priority==Priority.ENGINE) addAll(engine)
-                if (thermal.isNotEmpty() && (!both || i%2==0))
-                    add(thermal[(if (both) i/2 else i)%thermal.size])
-                if (priority==Priority.ENGINE) addAll(engine)
+internal data class PollEstimate(
+    val coreHz: Double,
+    val activeBlocks: Int,
+    val syncPair: Boolean
+)
+
+// Keep only fuel-trim OBD PIDs in FK2 mode; all other standard OBD PIDs duplicate 2610.
+internal val fk2AllowedObdPids = setOf("0106", "0107")
+
+internal val hybridFastQueries = listOf("222490", "2224D0", "222480", "222610")
+internal val hybridSlowQueries = listOf(
+    "2224D5", "2224D3",
+    "222666", "222663", "222661", "222611", "222612", "222662", "0107"
+)
+internal val shiftFastQueries = listOf("222490", "2224D0", "222480")
+internal val shiftSlowQueries = listOf("2224D5", "2224D3")
+internal val engineFastQueries = listOf("222610", "222611", "222612")
+internal val engineSlowQueries = listOf("222666", "222663", "222661", "222662", "222660", "0106", "0107")
+
+internal fun isTcmQuery(query: String, decoder: Decoder? = null): Boolean {
+    if (query == "2224D4") return true
+    if (!query.startsWith("22")) return false
+    val id = query.drop(2)
+    return decoder?.dids?.get(id)?.tx == "18DA1EF1" || id.startsWith("24")
+}
+
+internal fun estimatePollProfile(
+    priority: Priority,
+    customGroups: Set<PollGroup> = defaultCustomGroups,
+    reqPerSec: Double = 6.2
+): PollEstimate {
+    return when (priority) {
+        Priority.DAILY -> PollEstimate(reqPerSec / 5.0, hybridFastQueries.size + hybridSlowQueries.size, syncPair = true)
+        Priority.SHIFT -> PollEstimate(reqPerSec / (3.0 + 1.0 / 3.0), shiftFastQueries.size + shiftSlowQueries.size, syncPair = false)
+        Priority.ENGINE -> PollEstimate(reqPerSec / 4.0, engineFastQueries.size + engineSlowQueries.size, syncPair = false)
+        Priority.FULL -> PollEstimate(reqPerSec / 6.0, 24, syncPair = true)
+        Priority.CUSTOM -> {
+            val active = customGroups.ifEmpty { defaultCustomGroups }
+            val fastCount = active.filter { it.fast }.sumOf { it.queries.size }
+            val slowCount = active.filterNot { it.fast }.sumOf { it.queries.size }
+            val total = fastCount + slowCount
+            val lapQueries = when {
+                fastCount == 0 -> slowCount.coerceAtLeast(1).toDouble()
+                slowCount == 0 -> fastCount.toDouble()
+                else -> fastCount + 1.0
             }
+            val hasSync = PollGroup.ISHIFT_CORE in active && PollGroup.ENGINE_CORE in active
+            PollEstimate(reqPerSec / lapQueries, total, syncPair = hasSync)
         }
     }
-    if ("222480" !in queries) return queries
-    val primary = listOf("222490","2224D0","222480","222610").filter { it in queries }
-    val slowSensors = listOf("222666","222661","010C").filter { it in queries }
-    val other = listOf("222612","222663","010D","0105").filter { it in queries }
-    val background = (queries - primary.toSet() - slowSensors.toSet() - other.toSet()).sortedBy {
-        decoder.dids[it.drop(2)]?.tx ?: "18DA10F1"
+}
+
+private fun buildGroupedPlan(
+    fast: List<String>,
+    slow: List<String>,
+    decoder: Decoder,
+    slowEveryLaps: Int = 1,
+    slowPerLap: Int = 1
+): List<String> {
+    if (fast.isEmpty()) {
+        val (tcm, eng) = slow.partition { isTcmQuery(it, decoder) }
+        return tcm + eng
     }
-    // Two alternating sets and up to three background DIDs per lap.
-    val rounds = maxOf(2,((background.size+5)/6)*2)
+    if (slow.isEmpty()) return fast
+    val (fastTcm, fastEng) = fast.partition { isTcmQuery(it, decoder) }
+    val orderedFast = fastTcm + fastEng
+    val (slowTcm, slowEng) = slow.partition { isTcmQuery(it, decoder) }
+    val orderedSlow = slowTcm + slowEng
+    val step = slowPerLap.coerceAtLeast(1)
+    val batches = orderedSlow.chunked(step)
     return buildList {
-        repeat(rounds) { i ->
-            addAll(primary)
-            addAll(if (i%2==0) slowSensors else other)
-            addAll(background.subList(i*background.size/rounds,(i+1)*background.size/rounds))
+        for (batch in batches) {
+            repeat((slowEveryLaps - 1).coerceAtLeast(0)) { addAll(orderedFast) }
+            val (bTcm, bEng) = batch.partition { isTcmQuery(it, decoder) }
+            addAll(bTcm)
+            addAll(orderedFast)
+            addAll(bEng)
         }
     }
+}
+
+// Build an FK2 polling schedule that keeps 2480 -> 2610 adjacent for tight engine/i-SHIFT
+// synchronization, drops duplicate OBD-II PIDs, and aligns background reads with active ECU headers.
+internal fun pollPlan(
+    queries: List<String>,
+    decoder: Decoder,
+    priority: Priority = Priority.DAILY,
+    customGroups: Set<PollGroup> = defaultCustomGroups
+): List<String> {
+    if (queries.none { it.startsWith("22") }) return queries
+    // Strip duplicate standard OBD-II PIDs in FK2 mode (0106/0107 fuel trims remain available).
+    val available = queries.filter { it.startsWith("22") || it in fk2AllowedObdPids }.distinct()
+    val availSet = available.toSet()
+
+    val plan = when (priority) {
+        Priority.DAILY -> {
+            val fast = hybridFastQueries.filter { it in availSet }
+            val slow = hybridSlowQueries.filter { it in availSet && it !in fast }
+            buildGroupedPlan(fast, slow, decoder, slowEveryLaps = 1, slowPerLap = 1)
+        }
+        Priority.SHIFT -> {
+            val fast = shiftFastQueries.filter { it in availSet }
+            val slow = shiftSlowQueries.filter { it in availSet && it !in fast }
+            buildGroupedPlan(fast, slow, decoder, slowEveryLaps = 3, slowPerLap = 1)
+        }
+        Priority.ENGINE -> {
+            val fast = engineFastQueries.filter { it in availSet }
+            val slow = engineSlowQueries.filter { it in availSet && it !in fast }
+            buildGroupedPlan(fast, slow, decoder, slowEveryLaps = 1, slowPerLap = 1)
+        }
+        Priority.FULL -> {
+            val fast = hybridFastQueries.filter { it in availSet }
+            val slow = available.filterNot { it in fast }
+            buildGroupedPlan(fast, slow, decoder, slowEveryLaps = 1, slowPerLap = 2)
+        }
+        Priority.CUSTOM -> {
+            val active = customGroups.ifEmpty { defaultCustomGroups }
+            val fast = active.filter { it.fast }.flatMap { it.queries }.distinct().filter { it in availSet }
+            val slow = active.filterNot { it.fast }.flatMap { it.queries }.distinct().filter { it in availSet && it !in fast }
+            buildGroupedPlan(fast, slow, decoder, slowEveryLaps = 1, slowPerLap = 1)
+        }
+    }
+    return plan.ifEmpty { available }
 }
 
 internal class Cadence(requested: Pace) {

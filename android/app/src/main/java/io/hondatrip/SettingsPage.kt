@@ -42,7 +42,7 @@ import androidx.core.net.toUri
 
 @Composable internal fun SettingsPage(instruments: Boolean, selectPanel: (Boolean)->Unit,
     autoRecord: Boolean, setAutoRecord: (Boolean)->Unit,
-    mode: Mode, language: String, pace: Pace, priority: Priority, honda: Boolean,
+    mode: Mode, language: String, pace: Pace, priority: Priority, customGroups: Set<PollGroup>, honda: Boolean,
     hasAdapter: Boolean, sessionActive: Boolean,
     onCollect: ()->Unit, onProbe: ()->Unit, onSpeedTest: ()->Unit,
     editor: ()->Unit, polling: ()->Unit, appearance: ()->Unit, updates: Updates) {
@@ -65,7 +65,8 @@ import androidx.core.net.toUri
         Spacer(Modifier.height(6.dp))
         Setting(Ui.myDashboard,Ui.arrangeSections,action=editor)
         HorizontalDivider()
-        Setting(Ui.pollingSpeed,if (honda) "${pace.title} · ${priority.title}" else pace.title,action=polling)
+        val estHz = "%.1f".format(uiLocale, estimatePollProfile(priority, customGroups).coreHz)
+        Setting(Ui.pollPresetTitle,if (honda) "${priority.title} · ${Ui.shortHzPill(estHz)} · ${pace.title}" else pace.title,action=polling)
         HorizontalDivider()
         Row(Modifier.fillMaxWidth().clickable(role=Role.Switch) { setAutoRecord(!autoRecord) }
             .heightIn(min=68.dp).padding(vertical=12.dp),
