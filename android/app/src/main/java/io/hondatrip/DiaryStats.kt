@@ -3,6 +3,8 @@ package io.hondatrip
 import kotlin.math.abs
 import kotlin.math.ceil
 
+internal const val DIARY_VERSION=2
+
 data class DiaryStat(val value: Double, val count: Int, val p90: Double)
 data class DiaryEvent(
     val ms: Long, val key: String, val value: Double, val temp: Double?=null,
@@ -44,7 +46,16 @@ internal class DiaryStats(private val preset: String) {
     private var firstEngine: Long?=null
     private var lastSpeed: Double?=null
     private var previousGear: String?=null
-    private var transition: Pair<Long,String>?=null
+    // A slow register may cover several different shifts. Repeated transitions
+    // of the same pair in one interval are ambiguous.
+    private val pending=mutableMapOf<String,DiaryEvent?>()
+    private val intervals=mutableMapOf<String,Long>()
+    private fun window(group: String): Long {
+        val period=intervals[group] ?: return 2000L
+        return (period+period/3+250).coerceIn(2000L,22000L)
+    }
+    private var warmed=false
+    private var cruising: Long?=null
     private var gearSince=0L
     private var movingSince: Long?=null
     private var prevTp: Double?=null
@@ -67,11 +78,14 @@ internal class DiaryStats(private val preset: String) {
     private fun total(key: String,v: Double) { totals[key]=(totals[key] ?: 0.0)+v }
     private fun event(key: String,value: Double,confirmed: Boolean=false) {
         val box=key.startsWith("shift") || key in listOf("dip","tp","gear","heat")
-        events.addLast(DiaryEvent(now,key,value,
+        rememberEvent(DiaryEvent(now,key,value,
             if (box) get("2480","TCM_PCBTMP") else get("2610","FI_ECT"),
             if (box) get("2480","TCM_TRQACT") else get("2610","FI_CLV"),
             if (box) get("2480","TCM_NEW") else get("2610","FI_NE"),
             if (box) get("2480","TCM_VBAMT") else get("2610","FI_VB"),confirmed))
+    }
+    private fun rememberEvent(e: DiaryEvent) {
+        events.addLast(e)
         if (events.size>512) events.removeFirst()
     }
 
@@ -79,11 +93,13 @@ internal class DiaryStats(private val preset: String) {
     private var lastD5: Long?=null
     private val shifts=ShiftHistory { s ->
         val key=shiftKey(s.from)
-        val cold=get("2480","TCM_PCBTMP")?.let { it<5 }
-        val torque=get("2480","TCM_TRQACT")
-        val match=transition?.let { it.second==key && it.first>(lastD5 ?: Long.MAX_VALUE) &&
-            now-it.first in 0..4000 && fresh("2490")!=null && now-(lastD5 ?: now) in 0..6000 }==true
-        event(key,s.seconds,match)
+        val context=pending[key]?.takeIf { t -> lastD5?.let { t.ms>it && now-it in 1..window("24D5") }==true &&
+            fresh("2490",2500)!=null }
+        val match=context!=null
+        val cold=context?.temp?.let { it<5 }
+        val torque=context?.torque
+        if (context!=null) rememberEvent(context.copy(value=s.seconds,confirmed=true))
+        else rememberEvent(DiaryEvent(now,key,s.seconds))
         add("$key.all",s.seconds)
         if (cold==true) add("$key.cold",s.seconds)
         if (cold==false && match && torque!=null) {
@@ -100,8 +116,11 @@ internal class DiaryStats(private val preset: String) {
         misses++
         latest.remove(group)
         prior.remove(group)
+        intervals.remove(group)
+        if (group=="2610") { cruising=null; movingSince=null; lastSpeed=null }
+        if (group=="2661") { idleSince=null; lastTarget=null }
         if (group in setOf("2610","2612","2611")) idleSince=null
-        if (group=="2490") { previousGear=null; transition=null }
+        if (group=="2490") { previousGear=null; pending.clear() }
         if (group=="24D5") lastD5=null
     }
 
@@ -113,6 +132,15 @@ internal class DiaryStats(private val preset: String) {
         for (group in data.groups) {
             groups+=group
             val elapsed=prior.put(group,now)?.let { now-it }
+            if (elapsed!=null && group in setOf("2612","2661","24D5")) {
+                val old=intervals[group]
+                if (elapsed in 1..21000 && (old==null || elapsed<=window(group))) {
+                    intervals[group]=if(old==null) elapsed else (old*3+elapsed)/4
+                } else {
+                    intervals.remove(group)
+                    if(group=="24D5") pending.clear() else idleSince=null
+                }
+            }
             val dt=elapsed?.takeIf { it in 1..2500 }?.div(1000.0)
             latest[group]=now to v
             when(group) {
@@ -122,8 +150,13 @@ internal class DiaryStats(private val preset: String) {
                     if (current!=before || dt==null) {
                         gearSince=now
                         val from=before?.toIntOrNull()
-                        transition=if (dt!=null && from!=null && current?.toIntOrNull()==from+1)
-                            now to shiftKey(from) else null
+                        if (dt==null || current==null) pending.clear()
+                        if (dt!=null && from!=null && current?.toIntOrNull()==from+1) {
+                            val key=shiftKey(from)
+                            pending[key]=if (key in pending) null else DiaryEvent(now,key,0.0,
+                                get("2480","TCM_PCBTMP"),get("2480","TCM_TRQACT"),
+                                get("2480","TCM_NEW"),get("2480","TCM_VBAMT"))
+                        }
                         if (dt!=null && before!=null && current!=null) total("starts",if(before=="N" && current=="1") 1.0 else 0.0)
                     }
                     previousGear=current
@@ -139,9 +172,11 @@ internal class DiaryStats(private val preset: String) {
                 }
                 "24D5" -> {
                     shifts.accept(now,v)
+                    pending.clear()
                     lastD5=now
                     for (i in listOf("1","2","3","4","5","6","R")) n("TCM_GTWDTG$i")?.let { totals["gap$i"]=it }
                 }
+                "24D2" -> for(i in 1..6) n("TCM_SYNCPOS$i")?.let { totals["sync$i"]=it }
                 "24D1" -> for (i in listOf("1","2","3","4","5","6","R")) n("TCM_SFTPOSGR$i")?.let { totals["fork$i"]=it }
                 "24D0" -> {
                     val rq=n("TCM_CLTPOSRQ")
@@ -156,6 +191,7 @@ internal class DiaryStats(private val preset: String) {
                     }
                 }
                 "2480" -> {
+                    add("ambient",n("TCM_TAAMT"))
                     val rpm=n("TCM_NEW") ?: continue
                     if (rpm<500) { prevDip=false; thermalStart=null; continue }
                     n("TCM_VBAMT")?.let { vb ->
@@ -195,6 +231,7 @@ internal class DiaryStats(private val preset: String) {
                     if (rpm<500) {
                         if (firstEngine==null) add(if (rpm==0.0) "startV" else "crankV",n("FI_VB"))
                         idleSince=null
+                        cruising=null
                         movingSince=null
                         lastSpeed=null
                         continue
@@ -207,7 +244,7 @@ internal class DiaryStats(private val preset: String) {
                         total("km",(speed+lastSpeed!!)*0.5*dt/3600)
                         total("running",dt)
                         total("rotations",rpm*dt/60)
-                        if (speed==0.0) total("standing",dt)
+                        total("standing",if(speed==0.0) dt else 0.0)
                     }
                     lastSpeed=speed
                     if (ect!=null && ect>=80 && (totals["startTemp"] ?: 99.0)<30 && "warmup" !in totals) {
@@ -215,10 +252,19 @@ internal class DiaryStats(private val preset: String) {
                         get("2666","FI_OILT",6000)?.let { totals["warmOil"]=it }
                         totals["km"]?.let { totals["warmKm"]=it }
                     }
-                    val target=get("2661","FI_TRGIDL",6000)?.toInt()
+                    if (ect!=null && ect>=80) warmed=true
+                    if (warmed && speed!=null && speed>=60 && dt!=null) {
+                        if(cruising==null) cruising=now
+                        if(now-cruising!!>=10000) add("ectCruise",ect)
+                    } else cruising=null
+                    val boxV=get("2480","TCM_VBAMT",500)
+                    val engineV=n("FI_VB")
+                    if(boxV!=null && engineV!=null && (get("2480","TCM_NEW",500) ?: 0.0)>=500)
+                        add("voltageDiff",engineV-boxV)
+                    val target=get("2661","FI_TRGIDL",window("2661"))?.toInt()
                     val idle=speed==0.0 && rpm in 500.0..1000.0 && (ect ?: 0.0)>=80 &&
-                        v["FI_ACC"]=="OFF" && fresh("2612")?.get("FI_ACTLGEAR")=="Neutral" &&
-                        (get("2612","FI_APP") ?: 100.0)<1
+                        v["FI_ACC"]=="OFF" && fresh("2612",window("2612"))?.get("FI_ACTLGEAR")=="Neutral" &&
+                        (get("2612","FI_APP",window("2612")) ?: 100.0)<1
                     if (!idle || dt==null || target!=lastTarget) idleSince=null
                     lastTarget=target
                     if (idle && idleSince==null) idleSince=now
@@ -254,6 +300,7 @@ internal class DiaryStats(private val preset: String) {
                     add("$band.lambda",n("FI_LAMBDA"))
                 }
                 "2612" -> {
+                    if(v["FI_ACTLGEAR"]!="Neutral" || (n("FI_APP") ?: 100.0)>=1) idleSince=null
                     val angle=n("FI_RELTHW")
                     val goal=n("FI_THO")
                     if (stableIdle() && get("2610","FI_VSP")==0.0 && v["FI_ACTLGEAR"]=="Neutral" && (n("FI_APP") ?: 100.0)<1) {
@@ -269,6 +316,7 @@ internal class DiaryStats(private val preset: String) {
                     if (v["FI_SVSCMD"]=="CLOSE") total("imtOpen",0.0)
                 }
                 "2662" -> {
+                    if ("startAir" !in totals) n("FI_TA86INI")?.let { totals["startAir"]=it }
                     add("kctrl",n("FI_KIGKREF"))
                     val k=n("FI_KNRTD") ?: continue
                     add("knock",k)
@@ -314,7 +362,7 @@ internal class DiaryStats(private val preset: String) {
         }
     }
 
-    private fun stableIdle()=idleSince?.let { now-it>=5000 && fresh("2610")!=null && fresh("2612")!=null }==true
+    private fun stableIdle()=idleSince?.let { now-it>=5000 && fresh("2610")!=null && fresh("2612",window("2612"))!=null }==true
     fun oilIdle()=get("2610","FI_VSP")==0.0 && get("2610","FI_NE")?.let { it in 500.0..1000.0 }==true
 
     fun snapshot(partial: Boolean): DiaryData {
@@ -331,6 +379,11 @@ internal class DiaryStats(private val preset: String) {
             }
             stats[key]=DiaryStat(value,a.size,p90)
         }
-        return DiaryData(stats,events.toList(),files.values.toList(),groups.toSet(),preset,partial,misses,1)
+        val running=totals["running"]
+        if(running!=null && running>0) totals["standing"]?.let {
+            val pct=100*it/running
+            stats["idlePct"]=DiaryStat(pct,1,pct)
+        }
+        return DiaryData(stats,events.toList(),files.values.toList(),groups.toSet(),preset,partial,misses,DIARY_VERSION)
     }
 }

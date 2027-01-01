@@ -149,6 +149,102 @@ class DiaryTest {
         assertFalse(mark.applies(diaryMetrics.getValue("charging")))
     }
 
+    @Test fun realHybridRotationAtDifferentRatesKeepsStationaryReadings() {
+        val decoder=Decoder(File("build/generated/tripAssets/catalog.tsv").inputStream())
+        val plan=pollPlan(hybridFastQueries+hybridSlowQueries,decoder,Priority.DAILY)
+        for (hz in listOf(2.85,5.0,6.2,10.0)) {
+            val c=HealthCollector("test","live")
+            repeat(14*plan.size) { i ->
+                val ms=(i*1000.0/hz).toLong()
+                when(val group=plan[i%plan.size].removePrefix("22")) {
+                    "2610" -> c.sample(ms,group,"FI_NE" to "675","FI_ECT" to "87","FI_VSP" to "0","FI_ACC" to "OFF","FI_GAIR" to "1.92")
+                    "2611" -> c.sample(ms,group,"FI_FSS" to "CLOSED","FI_KLAF" to "1","FI_KLAFAVE" to "0.95")
+                    "2612" -> c.sample(ms,group,"FI_APP" to "0","FI_ACTLGEAR" to "Neutral","FI_RELTHW" to "2.5")
+                    "2661" -> c.sample(ms,group,"FI_TRGIDL" to "670")
+                }
+            }
+            for(key in listOf("idle.fuel","maf.670","angle.670")) assertTrue("$key at $hz",(c.entry().diary.stats[key]?.count ?: 0)>=5)
+        }
+    }
+
+    @Test fun delayedRegisterKeepsEachTransitionAndRejectsAmbiguity() {
+        val c=HealthCollector("gear","live")
+        c.sample(0,"24D5","TCM_GRSFTTM23" to "0.6","TCM_GRSFTTM34" to "0.7")
+        listOf(2,3,4,4,4,4,4,4,4).forEachIndexed { i,g ->
+            c.sample(i*950L,"2480","TCM_TRQACT" to if(i==1) "85" else "120","TCM_PCBTMP" to "28")
+            c.sample(i*950L+10,"2490","actual_code" to g.toString())
+        }
+        c.sample(8100,"24D5","TCM_GRSFTTM23" to "0.81","TCM_GRSFTTM34" to "0.95")
+        assertEquals(0.81,c.entry().diary.stats.getValue("shift23").value,0.001)
+        assertEquals(0.95,c.entry().diary.stats.getValue("shift34.high").value,0.001)
+        listOf(2,3,2,3).forEachIndexed { i,g -> c.sample(8300+i*500L,"2490","actual_code" to g.toString()) }
+        c.sample(10000,"24D5","TCM_GRSFTTM23" to "0.82")
+        assertFalse(c.entry().diary.events.last().confirmed)
+        c.missed("2490")
+        c.sample(10500,"2490","actual_code" to "4")
+        c.sample(11000,"24D5","TCM_GRSFTTM34" to "0.83")
+        assertFalse(c.entry().diary.events.last().confirmed)
+    }
+
+    @Test fun gradualDriftDirectionAndRepair() {
+        fun series(f: (Int)->Double)=(1..40).map { i ->
+            val v=f(i)
+            HealthEntry("id$i",1000L+i,600,"live",minVbAmt=v,diary=DiaryData(revision=DIARY_VERSION,
+                stats=mapOf("shift23" to DiaryStat(v,2,v))))
+        }
+        val m=diaryMetrics.getValue("shift23")
+        val slope=m.trend(series { 0.6+it*0.005 })
+        assertTrue(slope.gradual)
+        assertEquals(DiaryState.REPEATED,slope.state)
+        assertEquals(DiaryState.IMPROVED,m.trend(series { if(it>37) 0.6 else 0.8 }).state)
+        assertEquals(DiaryState.DIFFERENT,diaryMetrics.getValue("power").trend(series { if(it>37) 14.18 else 13.94 }).state)
+        assertEquals(DiaryState.USUAL,m.trend(series { if(it>20) 0.6 else 0.8 },1021L).state)
+    }
+
+    @Test fun noUpgradeFromShortFragment() {
+        val old=HealthEntry("id",10000,600,"live",diary=DiaryData(revision=1))
+        val next=old.copy(diary=DiaryData(revision=DIARY_VERSION))
+        assertTrue(canUpgrade(old,next))
+        assertFalse(canUpgrade(old,next.copy(durationSec=20)))
+        assertFalse(canUpgrade(old,next.copy(timeMs=120000L)))
+        assertFalse(canUpgrade(next,old))
+    }
+
+    @Test fun stableNewLevelDoesNotHideEarlierBaselineAndDriftInsideBandIsNotAnAlert() {
+        val m=diaryMetrics.getValue("shift23")
+        fun rows(f:(Int)->Double)=(1..60).map { n ->
+            val v=f(n)
+            HealthEntry("row$n",10000L+n,600,"live",diary=DiaryData(revision=DIARY_VERSION,
+                stats=mapOf("shift23" to DiaryStat(v,3,v))))
+        }
+        val step=rows { if(it<=12) 0.60 else 0.76 }
+        val t=m.trend(step.takeLast(15),history=step)
+        assertTrue(t.anchored)
+        assertEquals(DiaryState.REPEATED,t.state)
+        assertEquals(DiaryState.USUAL,m.trend(step.takeLast(15),since=10014L,history=step).state)
+        val drift=m.trend(rows { 0.61 + it*0.0007 })
+        assertTrue(drift.earlyDrift)
+        assertFalse(drift.state.attention)
+        assertFalse(diaryMetrics.getValue("voltageDiff").changeState(-0.24,false).attention)
+    }
+
+    @Test fun motionBreaksIdleAndMissingVoltageIsNotZero() {
+        val c=HealthCollector("mix","live")
+        c.sample(0,"2612","FI_APP" to "0","FI_ACTLGEAR" to "Neutral")
+        repeat(25) { i ->
+            val t=i*500L
+            if(i%2==0) c.sample(t,"2612","FI_APP" to "0","FI_ACTLGEAR" to "Neutral")
+            if(i==0) c.sample(t,"2480","TCM_NEW" to "750","TCM_VBAMT" to "13.8")
+            c.sample(t,"2610","FI_NE" to "750","FI_ACC" to "OFF","FI_VSP" to if(i==12) "12" else "0",
+                "FI_GAIR" to "2","FI_ECT" to "85","FI_VB" to "14")
+        }
+        val s=c.entry().diary.stats
+        assertEquals(4,s.getValue("maf").count)
+        assertEquals(2,s.getValue("voltageDiff").count)
+        assertEquals(0.2,s.getValue("voltageDiff").value,0.001)
+        assertTrue(s.getValue("idlePct").value in 90.0..99.99)
+    }
+
     @Test fun localCsvMatchesDecodedTrip() {
         val paths=System.getenv("HSHIFT_DIARY_TEST_FILES") ?: return
         val decoder=Decoder(File("build/generated/tripAssets/catalog.tsv").inputStream())

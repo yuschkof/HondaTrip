@@ -30,13 +30,16 @@ private fun DiaryMetric.method(): String {
         key.endsWith(".all") -> diaryText("Все изменения регистра 24D5. Первое значение пропускаем. Совпадающие времена подряд неразличимы.",
             "All register changes after the first observation. Equal consecutive durations cannot be distinguished.")
         key.endsWith(".cold") -> diaryText("Новые значения 24D5 при температуре платы ниже 5 °C.","New 24D5 readings with board temperature below 5 °C.")
+        key=="voltageDiff" -> diaryText("Напряжение двигателя минус питание TCM. Сравниваем при работе мотора с интервалом ответов до 0,5 с.","Engine voltage minus TCM supply. Running, readings within 0.5 s.")
+        key=="ectCruise" -> diaryText("После прогрева до 80 °C при скорости от 60 км/ч не менее 10 секунд.","After 80 °C, at least 10 s at 60 km/h or above.")
+        key.startsWith("sync") -> diaryText("Последнее положение по 24D2. Изменение требует проверки условий обучения.","Latest 24D2 position. Check learning conditions before interpreting changes.")
         key.startsWith("shift") -> {
             val range=when {
                 key.endsWith(".light")-> "<70"
                 key.endsWith(".high")-> ">110"
                 else -> "70–110"
             }
-            diaryText("Смена передачи по 2490 и новое время 24D5. Плата от 5 °C, момент около ответа $range Н·м. Одинаковые времена подряд неразличимы.",
+            diaryText("Смена передачи по 2490 и новое время 24D5. Плата от 5 °C, момент при смене передачи $range Н·м. Одинаковые времена подряд неразличимы.",
                 "Gear transition and a new 24D5 reading. Board ≥5 °C, torque near the response $range Nm. Equal consecutive times are indistinguishable.")
         }
         base in listOf("idle","angle","angleError","maf","map","advance","inject","rpmError") ->
@@ -74,7 +77,7 @@ private fun DiaryMetric.method(): String {
 
 // Context comes from the same group of shift events used for the selected metric.
 internal fun shiftContext(m: DiaryMetric,t: Trend): List<String> {
-    if (!m.key.startsWith("shift") || t.base==null || t.radius==null) return emptyList()
+    if (!m.key.startsWith("shift") || t.base==null || t.radius==null || t.anchored) return emptyList()
     fun events(e: HealthEntry)=e.diary.events.filter {
         it.key==m.key.substringBefore('.') && it.confirmed && it.temp!=null && it.temp>=5 &&
             it.torque!=null && when {
@@ -106,18 +109,26 @@ internal fun shiftContext(m: DiaryMetric,t: Trend): List<String> {
 }
 
 @Composable internal fun DiaryDetail(m: DiaryMetric,rows: List<HealthEntry>,marks: List<ServiceMark>,
-                                     trend: Trend,threshold: Double,setThreshold: (Double)->Unit,
+                                     trend: Trend,threshold: Double,history: List<HealthEntry>,compare: (HealthEntry)->Unit,setThreshold: (Double)->Unit,
                                      open: (HealthEntry)->Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var limit by rememberSaveable { mutableStateOf(numberText(threshold,m.digits)) }
     val readings=remember(m,rows) { rows.filter { m.value(it)!=null } }
     val last=readings.lastOrNull()
+    var focus by rememberSaveable { mutableStateOf("") }
+    var method by rememberSaveable { mutableStateOf(false) }
+    val point=readings.firstOrNull { it.id==focus } ?: last
     val valid=remember(trend) { trend.points.mapTo(hashSetOf()) { it.first.id } }
     val service=marks.firstOrNull { it.applies(m) }
     LazyColumn(contentPadding=PaddingValues(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
         item {
             Sheet {
-                Text(m.code,style=MaterialTheme.typography.labelMedium,color=muted)
+                StatusTag(when {
+                    last!=null && last.id!=trend.lastId -> diaryText("Последний замер вне сравнения","Latest reading excluded")
+                    trend.earlyDrift -> diaryText("Тенденция внутри диапазона","Drift within range")
+                    trend.gradual -> diaryText("Постепенный сдвиг","Gradual drift")
+                    else -> trend.state.label()
+                },if(trend.earlyDrift || last?.id!=trend.lastId) muted else trend.state.tone())
                 if(last==null) {
                     Text(DiaryState.EMPTY.label(),style=MaterialTheme.typography.titleMedium)
                     Small(when {
@@ -127,31 +138,48 @@ internal fun shiftContext(m: DiaryMetric,t: Trend): List<String> {
                         else -> diaryText("Проверь режим опроса и условия ниже.","Check the polling mode and conditions below.")
                     })
                 } else {
-                    Text(m.format(m.value(last)),style=MaterialTheme.typography.headlineSmall)
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                        Text(m.format(m.value(last)),style=MaterialTheme.typography.headlineMedium)
+                        if(trend.delta!=null && last.id==trend.lastId) {
+                            StatusTag(m.format(trend.delta,true)+m.relative(trend)?.let { " ($it)" }.orEmpty(),trend.state.tone())
+                        }
+                    }
                     Small(diaryDate(last.timeMs)+" · "+diaryText("последний замер","latest reading"))
-                    if (trend.base!=null) {
-                        Text(trend.state.label(),style=MaterialTheme.typography.titleSmall,color=trend.state.tone())
-                        Text(diaryText("Медиана ","Median ")+m.format(trend.base)+" → "+m.format(trend.current)+
-                            " ("+m.format(trend.delta,true)+")",style=MaterialTheme.typography.titleMedium)
-                        if (trend.points.size>33) {
-                            val initial=trend.points.take(5).map { it.second }.middle()
-                            Small(diaryText("Первые 5 поездок · ","First 5 trips · ")+m.format(initial))
+                    if(trend.base!=null) {
+                        val label=if(trend.anchored) diaryText("От исходной базы","From baseline")
+                            else if(trend.state==DiaryState.SPIKE) diaryText("Разовый сдвиг","One-off change")
+                            else diaryText("Сравнение","Comparison")
+                        Small(label+" · "+m.format(trend.base)+" → "+m.format(trend.current))
+                    }
+                    if (readings.size>1 && point!=null) {
+                        Surface(color=tint,shape=MaterialTheme.shapes.medium) {
+                            Row(Modifier.padding(start=12.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).clickable {open(point)}.padding(vertical=10.dp)) {
+                                    Text(diaryDate(point.timeMs).take(8)+" · "+m.format(m.value(point)),style=MaterialTheme.typography.titleSmall,color=blue)
+                                    Small(if(point.id !in valid) diaryText("Вне сравнения · открыть","Excluded · open") else diaryText("Открыть поездку ›","Open trip ›"))
+                                }
+                                TextButton(onClick={compare(point)}) { Text(diaryText("Сравнить","Compare")) }
+                            }
                         }
-                        trend.distanceChange(rows)?.let { (change,km) ->
-                            Small(m.format(change,true)+diaryText(" на 1000 км · записано "," per 1000 km · recorded ")+numberText(km,0)+diaryText(" км"," km"))
-                        }
-                    } else if (trend.state==DiaryState.CHECK) Text(trend.state.label(),color=accent)
-                    if (readings.size>1) {
-                        DiaryChart(m,rows,trend,service=service,select=open)
+                        DiaryChart(m,rows,trend,service=service,selected=point.id,select={focus=it.id})
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
                             Small(diaryDate(rows.first().timeMs).take(8))
+                            Small(diaryText("По поездкам","By trip"))
                             Small(diaryDate(rows.last().timeMs).take(8))
                         }
                         if(trend.radius!=null && trend.base!=null)
-                            Small(diaryText("Обычный диапазон ","Usual range ")+m.format(trend.base-trend.radius)+" – "+m.format(trend.base+trend.radius))
-                        Small(diaryText("Каждая точка — поездка. Нажми, чтобы открыть.","One point per trip. Tap to open."))
-                        if (valid.size<readings.size) Small(diaryText("Пустые кружки не участвуют в сравнении.","Hollow points are excluded."))
+                            Small(diaryText("Личный диапазон ","Personal range ")+m.format(trend.base-trend.radius)+" – "+m.format(trend.base+trend.radius))
+                        Small(diaryText("Проведи по графику, чтобы выбрать поездку.","Slide to select a trip."))
+                        if (valid.size<readings.size) Small(diaryText("Пустые кружки вне сравнения.","Hollow points are excluded."))
                     }
+                    val guide=when(m.key) {
+                        "oil","oilMargin" -> last.oilLow?.let { diaryText("Порог масла из ЭБУ · ","ECU oil threshold · ")+m.format(it) }
+                        "neutral" -> diaryText("Ориентир P0909 · 15,5–21,0 мм","P0909 reference · 15.5–21.0 mm")
+                        "spread" -> diaryText("Ориентир обучения · до 90","Learning reference · up to 90")
+                        "sum" -> diaryText("Ориентир обучения · 810","Learning reference · 810")
+                        else -> null
+                    }
+                    if(guide!=null) Small(guide)
                     last.diary.stats[m.key]?.takeIf { it.count>1 }?.let { s ->
                         Small(diaryText("Замеров: ","Samples: ")+s.count+if (s.count>=10 && !m.key.startsWith("retard")) " · P90 "+m.format(s.p90) else "")
                     }
@@ -172,7 +200,40 @@ internal fun shiftContext(m: DiaryMetric,t: Trend): List<String> {
                 Small(diaryText("Показания рядом с ответом ЭБУ. Совпадение не доказывает причину.","Readings near the ECU response. Co-occurrence does not establish cause."))
             }
         }
-        if(m.key=="mis") item {
+        if(last!=null) item {
+            Sheet {
+                Text(diaryText("Данные для сравнения","Comparison coverage"),style=MaterialTheme.typography.titleMedium)
+                val count=trend.points.sumOf { it.first.diary.stats[m.key]?.count ?: 1 }
+                Small(diaryText("Подошло поездок · ${valid.size} из ${rows.size}   ·   значений $count",
+                    "Eligible trips · ${valid.size} of ${rows.size}   ·   $count values"))
+                if(!m.descriptive) LinearProgressIndicator(progress={ (valid.size/8f).coerceAtMost(1f) },modifier=Modifier.fillMaxWidth())
+                if(trend.state==DiaryState.LEARNING) Small(diaryText("Для личного диапазона нужно 8 поездок.","8 trips needed for a personal range."))
+                if(trend.initial!=null && trend.points.size>8) {
+                    Small(diaryText("Первые 5 · ","First 5 · ")+m.format(trend.initial)+diaryText("   База сравнения · ","   Rolling base · ")+m.format(trend.rolling))
+                }
+                val longTerm=remember(history,m,service,threshold) { m.trend(history,service?.nextDay() ?: 0,threshold) }
+                longTerm.distanceChange(history)?.let { (change,km) ->
+                    Small(m.format(change,true)+diaryText(" на 1000 км · записано "," per 1000 km · recorded ")+numberText(km,0)+diaryText(" км"," km"))
+                }
+            }
+        }
+        val related=when(m.key) {
+            "heat","temp","motor" -> listOf("ambient","idlePct","starts")
+            "power","voltageDiff","vb" -> listOf("power","vb","voltageDiff","charging")
+            "idle.fuel","road.fuel","load.fuel" -> listOf("idle.fuel","road.fuel","load.fuel","maf.670","maf.710")
+            "ectCruise","warmup" -> listOf("startAir","ambient","idlePct")
+            else -> emptyList()
+        }.filter { it!=m.key && last!=null && diaryMetrics.getValue(it).value(last)!=null }
+        if(last!=null && related.isNotEmpty()) item {
+            Sheet {
+                Text(diaryText("В той же поездке","In the same trip"),style=MaterialTheme.typography.titleMedium)
+                for(key in related) {
+                    val other=diaryMetrics.getValue(key)
+                    DiaryRow(other.title,value=other.format(other.value(last)))
+                }
+            }
+        }
+        if(m.key=="mis" || m.key=="misRate") item {
             Sheet {
                 Text(diaryText("Поездки с пропусками","Trips with misfires"),style=MaterialTheme.typography.titleMedium)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
@@ -194,7 +255,7 @@ internal fun shiftContext(m: DiaryMetric,t: Trend): List<String> {
                 }
             }
         }
-        if (m.key=="oil" && last!=null) item {
+        if (m.key in setOf("oil","oilMargin","oilIdle","oilNow") && last!=null) item {
             Sheet {
                 Small(diaryText("Последний замер ACTIVE","Last ACTIVE sample")+" · "+m.format(last.diary.stats["oilNow"]?.value))
                 Small(diaryText("Порог ЭБУ","ECU threshold")+" · "+m.format(last.oilLow))
@@ -204,27 +265,30 @@ internal fun shiftContext(m: DiaryMetric,t: Trend): List<String> {
         }
         item {
             Sheet {
-                Text(diaryText("Как считали","Method"),style=MaterialTheme.typography.titleMedium)
-                Small(m.method())
-                Small(diaryText("Для сравнения подходят ${valid.size} из ${rows.size} поездок. Минимум замеров: ${m.minSamples}.",
-                    "${valid.size} of ${rows.size} trips eligible. Minimum readings: ${m.minSamples}."))
-                service?.let { Small(it.title()+" · "+diaryDate(it.time).take(8)) }
-                if (last!=null) {
-                    val source=if(last.source=="csv") "CSV" else diaryText("Сеанс","Live")
-                    Small(source+" · "+diaryText("расчёт v","method v")+last.diary.revision)
-                }
-                if (m.descriptive) Small(diaryText("Сводное значение без оценки изменения.","Summary only, no trend judgement."))
-                else {
-                    TextButton(onClick={expanded=!expanded}) { Text(diaryText("Настроить сравнение","Comparison settings")) }
-                    if (expanded) {
-                        Small(diaryText("Сравниваем 3 последние поездки с 5–30 предыдущими после обслуживания. Границы задаёт больший из двух порогов — твой или тройное медианное отклонение. Это личный ориентир.",
-                            "Last 3 trips vs 5–30 earlier trips since service. Personal band uses the larger of your threshold and 3 median absolute deviations."))
-                        OutlinedTextField(limit,{limit=it.take(12)},singleLine=true,label={Text(diaryText("Мин. изменение","Minimum change")+" · "+m.unit)})
-                        val parsed=limit.replace(',','.').toDoubleOrNull()
-                        Row {
-                            TextButton(enabled=parsed!=null && parsed in 0.00001..100000.0,onClick={setThreshold(parsed!!);expanded=false}) { Text(Ui.done) }
-                            TextButton(onClick={limit=numberText(m.minChange,m.digits);setThreshold(m.minChange);expanded=false}) {
-                                Text(diaryText("По умолчанию","Default"))
+                DiaryRow(diaryText("Методика и ЭБУ","Method and ECU")) { method=!method }
+                if(method) {
+                    Small(m.code)
+                    Small(m.method())
+                    Small(diaryText("Для сравнения подходят ${valid.size} из ${rows.size} поездок. Минимум замеров: ${m.minSamples}.",
+                        "${valid.size} of ${rows.size} trips eligible. Minimum readings: ${m.minSamples}."))
+                    service?.let { Small(it.title()+" · "+diaryDate(it.time).take(8)) }
+                    if (last!=null) {
+                        val source=if(last.source=="csv") "CSV" else diaryText("Сеанс","Live")
+                        Small(source+" · "+diaryText("расчёт v","method v")+last.diary.revision)
+                    }
+                    if (m.descriptive) Small(diaryText("Сводное значение без оценки изменения.","Summary only, no trend judgement."))
+                    else {
+                        TextButton(onClick={expanded=!expanded}) { Text(diaryText("Настроить сравнение","Comparison settings")) }
+                        if (expanded) {
+                            Small(diaryText("Сравниваем 3 последние поездки с 5–30 предыдущими после обслуживания. Границы задаёт больший из двух порогов — твой или тройное медианное отклонение. Это личный ориентир.",
+                                "Last 3 trips vs 5–30 earlier trips since service. Personal band uses the larger of your threshold and 3 median absolute deviations."))
+                            OutlinedTextField(limit,{limit=it.take(12)},singleLine=true,label={Text(diaryText("Мин. изменение","Minimum change")+" · "+m.unit)})
+                            val parsed=limit.replace(',','.').toDoubleOrNull()
+                            Row {
+                                TextButton(enabled=parsed!=null && parsed in 0.00001..100000.0,onClick={setThreshold(parsed!!);expanded=false}) { Text(Ui.done) }
+                                TextButton(onClick={limit=numberText(m.minChange,m.digits);setThreshold(m.minChange);expanded=false}) {
+                                    Text(diaryText("По умолчанию","Default"))
+                                }
                             }
                         }
                     }
@@ -237,7 +301,7 @@ internal fun shiftContext(m: DiaryMetric,t: Trend): List<String> {
                     val reason=when {
                         e.id in valid -> tripSummary(e)
                         e.diary.partial -> diaryText("Неполная запись","Partial session")
-                        e.diary.revision==0 -> diaryText("Старый формат","Legacy")
+                        !m.compatible(e) -> diaryText("Старый формат","Legacy")
                         service!=null && e.timeMs<service.nextDay() -> diaryText("До обслуживания или в день работ","Before or on service date")
                         (e.diary.stats[m.key]?.count ?: 1)<m.minSamples -> diaryText("Мало замеров","Too few samples")
                         else -> diaryText("Другие условия","Different conditions")
@@ -250,13 +314,21 @@ internal fun shiftContext(m: DiaryMetric,t: Trend): List<String> {
     }
 }
 
-@Composable internal fun DiaryTrip(e: HealthEntry,rows: List<HealthEntry>,active: Boolean,play: (String,Long)->Unit) {
+@Composable internal fun Difference(m: DiaryMetric,before: Double,after: Double) {
+    val diff=after-before
+    if(kotlin.math.abs(diff)<0.000001) return
+    val t=Trend(emptyList(),base=before,current=after)
+    val color=if(kotlin.math.abs(diff)<m.minChange || m.descriptive) muted else m.changeState(diff,true).tone()
+    Text(m.format(diff,true)+m.relative(t)?.let { " ($it)" }.orEmpty(),style=MaterialTheme.typography.labelMedium,color=color)
+}
+
+@Composable internal fun DiaryTrip(e: HealthEntry,rows: List<HealthEntry>,active: Boolean,play: (String,Long)->Unit,compare: Boolean=false) {
     val dir=File(LocalContext.current.filesDir,"trips")
     val d=e.diary
     val files=remember(e) { d.files.filter { validDiaryFile(it.name) && File(dir,it.name).isFile } }
     val options=remember(e,rows) { rows.filter { it.id!=e.id }.reversed() }
     var other by rememberSaveable { mutableStateOf("") }
-    var choose by remember { mutableStateOf(false) }
+    var choose by rememberSaveable { mutableStateOf(compare && options.isNotEmpty()) }
     val peer=options.find { it.id==other }
     var show by rememberSaveable { mutableStateOf(false) }
     val events=if (show) d.events else d.events.takeLast(5)
@@ -308,7 +380,11 @@ internal fun shiftContext(m: DiaryMetric,t: Trend): List<String> {
         }
         for ((name,metrics) in listOf("i-SHIFT" to gearboxMetrics,"R18A2" to engineMetrics)) {
             item {
-                val visible=metrics.filter { it.value(e)!=null || peer!=null && it.value(peer)!=null }
+                val visible=metrics.filter { it.value(e)!=null || peer!=null && it.value(peer)!=null }.sortedByDescending { m ->
+                    val a=peer?.let(m::value)
+                    val b=m.value(e)
+                    if(a==null || b==null) -1.0 else kotlin.math.abs(b-a)/m.minChange
+                }
                 Sheet {
                     Text(name,style=MaterialTheme.typography.titleMedium)
                     if(visible.isEmpty()) Small(DiaryState.EMPTY.label())
@@ -316,7 +392,12 @@ internal fun shiftContext(m: DiaryMetric,t: Trend): List<String> {
                         val left=peer?.let { m.format(m.value(it))+" → " }.orEmpty()
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.weight(1f)) { Small(m.title) }
-                            Text(left+m.format(m.value(e)),style=MaterialTheme.typography.titleSmall,modifier=Modifier.widthIn(max=176.dp))
+                            Column(Modifier.widthIn(max=176.dp),horizontalAlignment=Alignment.End) {
+                                Text(left+m.format(m.value(e)),style=MaterialTheme.typography.titleSmall)
+                                val a=peer?.let(m::value)
+                                val b=m.value(e)
+                                if(a!=null && b!=null) Difference(m,a,b)
+                            }
                         }
                     }
                     if (d.revision==0 && name=="i-SHIFT") {

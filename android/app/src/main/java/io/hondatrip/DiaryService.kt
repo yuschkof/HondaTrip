@@ -15,17 +15,27 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.ResolverStyle
 
-@Composable internal fun ServiceDialog(close: ()->Unit,save: (ServiceMark)->Unit) {
-    val fmt=DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(ResolverStyle.STRICT)
-    var date by rememberSaveable { mutableStateOf(LocalDate.now().format(fmt)) }
-    var kind by rememberSaveable { mutableStateOf("coil") }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun ServiceDialog(existing: ServiceMark?,close: ()->Unit,save: (ServiceMark)->Unit) {
+    val fmt=DateTimeFormatter.ofPattern("dd.MM.uuuu")
+    var selectedDay by rememberSaveable { mutableLongStateOf((existing?.let { dayOf(it.time) } ?: LocalDate.now()).toEpochDay()) }
+    val day=LocalDate.ofEpochDay(selectedDay)
+    var pick by rememberSaveable { mutableStateOf(false) }
+    var kind by rememberSaveable { mutableStateOf(existing?.kind?.takeIf { it in serviceTypes } ?: "coil") }
     var opened by remember { mutableStateOf(false) }
-    var note by rememberSaveable { mutableStateOf("") }
-    var km by rememberSaveable { mutableStateOf("") }
-    val day=runCatching { LocalDate.parse(date,fmt) }.getOrNull()?.takeIf { it.year>=1971 && it<=LocalDate.now() }
-    AlertDialog(onDismissRequest=close,title={Text(diaryText("Новая отметка","New service note"))},text={
+    var note by rememberSaveable { mutableStateOf(existing?.note.orEmpty()) }
+    var km by rememberSaveable { mutableStateOf(existing?.km?.toString().orEmpty()) }
+    if(pick) {
+        val state=rememberDatePickerState(initialSelectedDateMillis=selectedDay*86400000L,yearRange=1971..LocalDate.now().year)
+        val candidate=state.selectedDateMillis?.let { LocalDate.ofEpochDay(it/86400000L) }
+        DatePickerDialog(onDismissRequest={pick=false},confirmButton={
+            TextButton(enabled=candidate!=null && !candidate.isAfter(LocalDate.now()),onClick={
+                candidate?.let { selectedDay=it.toEpochDay() };pick=false
+            }) {Text(Ui.done)}
+        },dismissButton={ TextButton(onClick={pick=false}) { Text(Ui.cancel) } }) { DatePicker(state) }
+    }
+    AlertDialog(onDismissRequest=close,title={Text(if(existing==null) diaryText("Новая отметка","New service note") else diaryText("Изменить отметку","Edit note"))},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Box {
                 val name=serviceTypes.getValue(kind)
@@ -34,15 +44,16 @@ import java.time.format.ResolverStyle
                     serviceTypes.forEach { (k,v) -> DropdownMenuItem({Text(diaryText(v.first,v.second))},onClick={kind=k;opened=false}) }
                 }
             }
-            OutlinedTextField(date,{date=it.take(10)},singleLine=true,isError=day==null,label={Text(diaryText("Дата · ДД.ММ.ГГГГ","Date · DD.MM.YYYY"))})
+            DiaryRow(diaryText("Дата","Date"),value=day.format(fmt)) { pick=true }
             OutlinedTextField(km,{km=it.filter(Char::isDigit).take(7)},singleLine=true,label={Text(diaryText("Пробег, км · по желанию","Odometer, km · optional"))})
             OutlinedTextField(note,{note=it.take(300)},label={Text(diaryText("Комментарий","Note"))},maxLines=3)
             Small(diaryText("Поездки за день работ не учитываются при сравнении до и после.",
                 "Trips on the service date are excluded from the before/after comparison."))
         }
     },confirmButton={
-        TextButton(enabled=day!=null,onClick={
-            save(ServiceMark(day!!.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(),kind,km.toIntOrNull(),note.trim()))
+        TextButton(onClick={
+            val mark=ServiceMark(day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(),kind,km.toIntOrNull(),note.trim())
+            save(if(existing==null) mark else mark.copy(id=existing.id))
         }) {Text(diaryText("Сохранить","Save"))}
     },dismissButton={TextButton(onClick=close) {Text(Ui.cancel)}})
 }
@@ -63,9 +74,11 @@ import java.time.format.ResolverStyle
 
 @Composable internal fun PinDialog(metrics: List<DiaryMetric>,current: List<DiaryMetric>,close: ()->Unit,save: (List<String>)->Unit) {
     var picked by remember { mutableStateOf(current.map { it.key }) }
-    val sorted=remember(metrics) { metrics.sortedByDescending { it in current } }
+    var query by rememberSaveable { mutableStateOf("") }
+    val sorted=remember(metrics,query) { metrics.filter { (it.title+" "+it.code).contains(query.trim(),true) }.sortedByDescending { it in current } }
     AlertDialog(onDismissRequest=close,title={Text(diaryText("Карточки","Cards")+" · ${picked.size}/6")},text={
         LazyColumn {
+            item { OutlinedTextField(query,{query=it},singleLine=true,label={Text(diaryText("Найти показатель","Find metric"))}) }
             item { Small(diaryText("Сними отметку, чтобы заменить карточку. Новые появятся в порядке выбора.",
                 "Uncheck a card to replace it. New ones appear in selection order.")) }
             items(sorted,key={it.key}) { m ->
@@ -89,7 +102,7 @@ internal fun serviceComparison(mark: ServiceMark,marks: List<ServiceMark>,rows: 
     val upper=same.filter { it.time>mark.time }.minOfOrNull { it.time } ?: Long.MAX_VALUE
     val day=dayOf(mark.time)
     val groups=rows.filter { e ->
-        !e.diary.partial && e.diary.revision>0 && e.timeMs in lower until upper && dayOf(e.timeMs)!=day &&
+        !e.diary.partial && metric.compatible(e) && e.timeMs in lower until upper && dayOf(e.timeMs)!=day &&
             (lower==0L || dayOf(e.timeMs)!=dayOf(lower)) && (e.diary.stats[metric.key]?.count ?: 1)>=metric.minSamples
     }.partition { it.timeMs<mark.time }
     val reference=groups.second.firstOrNull { metric.value(it)!=null } ?: groups.first.lastOrNull { metric.value(it)!=null }
@@ -98,7 +111,7 @@ internal fun serviceComparison(mark: ServiceMark,marks: List<ServiceMark>,rows: 
     return matching(groups.first).takeLast(10) to matching(groups.second).take(10)
 }
 
-@Composable internal fun ServiceHistory(marks: List<ServiceMark>,rows: List<HealthEntry>,add: ()->Unit) {
+@Composable internal fun ServiceHistory(marks: List<ServiceMark>,rows: List<HealthEntry>,edit: (String)->Unit,remove: (String)->Unit,add: ()->Unit) {
     var selected by rememberSaveable { mutableStateOf("") }
     val current=marks.find { it.id==selected } ?: marks.firstOrNull()
     LazyColumn(contentPadding=PaddingValues(bottom=18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -112,15 +125,21 @@ internal fun serviceComparison(mark: ServiceMark,marks: List<ServiceMark>,rows: 
             Sheet {
                 Text(current.title()+" · "+diaryDate(current.time).take(8),style=MaterialTheme.typography.titleMedium)
                 if(current.note.isNotEmpty()) Small(current.note)
+                Row {
+                    TextButton(onClick={edit(current.id)}) {Text(diaryText("Изменить","Edit"))}
+                    TextButton(onClick={remove(current.id)}) {Text(diaryText("Удалить","Remove"),color=accent)}
+                }
                 Small(diaryText("До → после · медианы до 10 поездок с каждой стороны. В скобках число поездок.",
                     "Before → after · medians of up to 10 trips each side. Counts in brackets."))
                 val keys=listOf("shift12","shift23","shift34","shift45","shift56","tp","ga","drive","slip","temp","power",
                     "misRate","perRev","idle.fuel","road.fuel","load.fuel","retard.low","retard.high","maf.670","maf.710",
-                    "angle.670","angle.710","rpmError","oilIdle","oilMargin","vb","charging","warmup")
+                    "angle.670","angle.710","rpmError","oilIdle","oilMargin","vb","charging","warmup","ectCruise","voltageDiff")
                 val pairs=remember(current,rows,marks) {
                     keys.map(diaryMetrics::getValue).filter { current.applies(it) }.map { m ->
                         m to serviceComparison(current,marks,rows,m)
                     }.filter { it.second.first.isNotEmpty() || it.second.second.isNotEmpty() }
+                        .sortedByDescending { (m,p) -> if(p.first.isEmpty() || p.second.isEmpty()) -1.0
+                            else kotlin.math.abs(p.first.middle()-p.second.middle())/m.minChange }
                 }
                 if(pairs.isEmpty()) Small(diaryText("Пока нет подходящих замеров","No eligible readings yet"))
                 for ((m,values) in pairs) {
@@ -128,6 +147,7 @@ internal fun serviceComparison(mark: ServiceMark,marks: List<ServiceMark>,rows: 
                     Column {
                         Text(m.title,style=MaterialTheme.typography.titleSmall)
                         Small(show(values.first)+" → "+show(values.second))
+                        if(minOf(values.first.size,values.second.size)>=3) Difference(m,values.first.middle(),values.second.middle())
                     }
                 }
                 if(pairs.any { minOf(it.second.first.size,it.second.second.size)<3 }) {
@@ -139,7 +159,7 @@ internal fun serviceComparison(mark: ServiceMark,marks: List<ServiceMark>,rows: 
         items(marks,key={it.id}) { mark ->
             Surface(color=if(mark==current) tint else sheet,shape=MaterialTheme.shapes.medium) {
                 Box(Modifier.padding(horizontal=14.dp)) {
-                    DiaryRow(mark.title(),diaryDate(mark.time).take(8)+mark.km?.let { " · $it km" }.orEmpty()) {selected=mark.id}
+                    DiaryRow(mark.title(),diaryDate(mark.time).take(8)+mark.km?.let { " · $it "+diaryText("км","km") }.orEmpty()) {selected=mark.id}
                 }
             }
         }

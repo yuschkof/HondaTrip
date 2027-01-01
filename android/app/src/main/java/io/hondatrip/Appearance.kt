@@ -29,8 +29,8 @@ val sheet @Composable get() = MaterialTheme.colorScheme.surface
 val tint @Composable get() = MaterialTheme.colorScheme.secondaryContainer
 val mint @Composable get() = if (paper.luminance() < .45f) Color(0xFF5CDCC8) else Color(0xFF007268)
 val mintContainer @Composable get() = if (paper.luminance() < .45f) Color(0x215CDCC8) else Color(0x1A007268)
-val warnAmber @Composable get() = if (paper.luminance() < .45f) Color(0xFFF5B841) else Color(0xFFB26A00)
-val warnContainer @Composable get() = if (paper.luminance() < .45f) Color(0x26F5B841) else Color(0x21E69100)
+val warnAmber @Composable get() = if (paper.luminance() < .45f) Color(0xFFF5B841) else Color(0xFF8A4F00)
+val warnContainer @Composable get() = if (paper.luminance() < .45f) Color(0x26F5B841) else Color(0xFFFFF1D6)
 
 @Composable internal fun M3Pill(text: String, bg: Color, fg: Color, modifier: Modifier = Modifier) {
     Surface(color = bg, shape = androidx.compose.foundation.shape.CircleShape, modifier = modifier) {
@@ -83,7 +83,7 @@ internal enum class Mode(private val titleText: () -> String) {
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> darkColorScheme(
             primary=Color(0xFF87C8FF), onPrimary=Color(0xFF022B4B), background=Color(0xFF090F17),
-            surface=Color(0xFF0F1925), onSurface=Color(0xFFF5F9FF), onSurfaceVariant=Color(0xFFAFBED0),
+            surface=Color(0xFF111C2A), onSurface=Color(0xFFF5F9FF), onSurfaceVariant=Color(0xFFAFBED0),
             surfaceContainerHigh=Color(0xFF101E30), surfaceContainer=Color(0xFF162333), outlineVariant=Color(0xFF304052),
             secondaryContainer=Color(0xFF193C5E), onSecondaryContainer=Color(0xFFACD9FF))
         else -> lightColorScheme(

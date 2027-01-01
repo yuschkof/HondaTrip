@@ -257,6 +257,8 @@ class MainActivity : ComponentActivity() {
             autoRecord=enabled
             prefs.edit { putBoolean("auto_record",enabled) }
         }
+        val diaryOpen=page==3 && analysisView==AnalysisView.HEALTH
+        var diaryDetail by remember { mutableStateOf(false) }
         Scaffold(containerColor=paper, bottomBar={
             if (!searching) Column(Modifier.background(sheet).navigationBarsPadding()) {
                 if (p.active && p.ready && (page!=4 || p.recording)) {
@@ -264,7 +266,7 @@ class MainActivity : ComponentActivity() {
                     if (!p.replay || p.recording) RecordBar(p)
                 }
                 HorizontalDivider()
-                NavigationBar(containerColor=sheet, tonalElevation=0.dp,windowInsets=WindowInsets(0),
+                if (!diaryOpen || !diaryDetail) NavigationBar(containerColor=sheet, tonalElevation=0.dp,windowInsets=WindowInsets(0),
                     modifier=if (short) Modifier.height(52.dp) else Modifier) {
                     destinations.forEachIndexed { i,s ->
                         NavigationBarItem(selected=page==i,onClick={ page=i },
@@ -277,7 +279,7 @@ class MainActivity : ComponentActivity() {
         }) { insets ->
             Column(Modifier.padding(insets).consumeWindowInsets(insets).fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally)
                 .widthIn(max=720.dp).fillMaxSize().padding(horizontal=if (civic) 0.dp else 16.dp)) {
-                if (!searching) Row(Modifier.fillMaxWidth().background(if (civic) MaterialTheme.colorScheme.surfaceContainerHigh else paper)
+                if (!searching && !diaryOpen) Row(Modifier.fillMaxWidth().background(if (civic) MaterialTheme.colorScheme.surfaceContainerHigh else paper)
                     .padding(horizontal=if (civic) 16.dp else 0.dp).heightIn(min=if (short) 48.dp else 60.dp),verticalAlignment=Alignment.CenterVertically) {
                     if (civic && p.replay && !p.recording) {
                         IconButton(onClick={TripService.instance?.disconnect();page=if (p.source.endsWith(".csv")) 2 else 0}) {
@@ -350,6 +352,7 @@ class MainActivity : ComponentActivity() {
                             hasAdapter=selectedAddress.isNotEmpty(),
                             onScanFaults={ start("",selectedAddress,honda,scan=true) },
                             onStartFcan={ ch -> start("",selectedAddress,honda,fcan=true,fcanChannel=ch) },
+                            onDiaryDetail={ diaryDetail=it },
                             onDiaryReplay={ name,ms -> start(name,resumeAt=ms) },
                             onExportCsv={ name -> save=name; export.launch(name) }) { page=0 }
                         2 -> Trips(files,p.active,library,decoder,{ file,ms -> start(file.name,resumeAt=ms) },{ save=it.name; export.launch(save) },

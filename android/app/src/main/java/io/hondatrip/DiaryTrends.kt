@@ -92,6 +92,9 @@ internal val gearboxMetrics=buildList {
     m("hotSeconds","От 200 °C","At least 200 °C","с",0,10.0,"CLTMP")
     m("motor","Привод","Actuator peak","°C",0,10.0,"CLMTMP")
     m("pcb","Плата TCM","TCM board peak","°C",0,10.0,"PCBTMP")
+    m("ambient","Воздух · TCM","Air · TCM","°C",0,5.0,"TAAMT")
+    m("voltageDiff","Разница питания","Supply difference","В",2,0.2,"FI_VB − VBAMT",5)
+    for(i in 1..6) m("sync$i","Синхронизатор · $i","Synchronizer · $i","мм",2,0.1,"24D2 · SYNCPOS$i")
     m("power","Питание TCM","TCM voltage","В",2,0.2,"VBAMT")
     m("dips","Просадки ниже 13 В","Dips below 13 V","",0,2.0,"VBAMT")
     m("lowSeconds","Ниже 13 В","Below 13 V","с",1,5.0,"VBAMT")
@@ -139,6 +142,9 @@ internal val engineMetrics=buildList {
     m("oilNow","Масло · последний замер","Last oil sample","мм",1,1.5,"LOIL · ACTIVE")
     m("oilIdle","Масло на стоянке","Oil at idle","мм",1,1.5,"LOIL · ACTIVE")
     m("oilMargin","Запас до порога","Oil margin","мм",1,1.0,"LOILREF − LOILLO")
+    m("startAir","Воздух при пуске","Intake at start","°C",0,5.0,"TA86INI")
+    m("idlePct","Доля стоянки","Time stationary","%",0,10.0,"VSP · NE")
+    m("ectCruise","ОЖ на ходу","Cruise coolant","°C",0,4.0,"ECT · VSP",5)
     m("ect","Антифриз","Coolant peak","°C",0,4.0,"ECT")
     m("radiator","Радиатор","Radiator peak","°C",0,5.0,"ECT2A")
     m("oilTemp","Температура масла","Peak oil temp","°C",0,5.0,"OILT")
@@ -159,7 +165,7 @@ internal val engineMetrics=buildList {
 internal val diaryMetrics=(gearboxMetrics+engineMetrics).associateBy { it.key }
 internal val defaultTiles=listOf(
     listOf("shift23","tp","ga","temp","power","slip"),
-    listOf("mis","idle.fuel","maf","knock","oil","ect")
+    listOf("misRate","idle.fuel","maf.670","retard.high","oilMargin","ectCruise")
 )
 internal val serviceTypes=linkedMapOf(
     "clutch" to ("Замена сцепления" to "Clutch replacement"), "learn" to ("Адаптация" to "Relearn"),
@@ -181,11 +187,40 @@ internal fun ServiceMark.applies(m: DiaryMetric)=when(kind) {
     else -> m.engine && !m.key.startsWith("oil")
 }
 
-internal enum class DiaryState { EMPTY, OBSERVED, LEARNING, USUAL, SPIKE, REPEATED, CHECK }
+internal enum class DiaryState { EMPTY, OBSERVED, LEARNING, USUAL, IMPROVED, DIFFERENT, SPIKE, REPEATED, CHECK }
+internal enum class Direction { HIGHER_WORSE, LOWER_WORSE, BOTH_SIDES, CONTEXT }
+internal val DiaryMetric.direction: Direction get()=when {
+    key in setOf("power","oilMargin","vb","crankV","startV") -> Direction.LOWER_WORSE
+    key.startsWith("shift") || key.startsWith("retard") || key.startsWith("engage") ||
+        key in setOf("voltageDiff","misRate","perRev","drive","spread","rpmError","angleError","egr","vtecDiff","slip","temp","motor","pcb","heat","heatRise") ->
+        Direction.HIGHER_WORSE
+    key in setOf("charging","oil","oilIdle","medium","short","ga","fr1","fr2","fr3","tpDelta","warmup","warmKm") ||
+        key.startsWith("sync") || key.startsWith("fork") || key.startsWith("gap") -> Direction.CONTEXT
+    else -> Direction.BOTH_SIDES
+}
+internal val DiaryState.attention get()=this==DiaryState.REPEATED || this==DiaryState.CHECK || this==DiaryState.SPIKE
+internal val DiaryMetric.family get()=when {
+    key.startsWith("shift") -> key.substringBefore(".")
+    key=="misRate" || key=="perRev" -> "mis"
+    key.endsWith(".lt") || key.endsWith(".st") || key.endsWith(".fuel") -> key.substringBefore(".")
+    key in listOf("power","vb","voltageDiff","charging") -> "power"
+    else -> key
+}
+internal fun DiaryMetric.changeState(delta: Double,repeated: Boolean): DiaryState {
+    val worse=when(direction) {
+        Direction.HIGHER_WORSE -> delta>0
+        Direction.LOWER_WORSE -> delta<0
+        Direction.BOTH_SIDES -> true
+        Direction.CONTEXT -> return DiaryState.DIFFERENT
+    }
+    if(!worse) return if (repeated && (key.startsWith("shift") || key in setOf("misRate","perRev","drive","slip","rpmError")))
+        DiaryState.IMPROVED else DiaryState.DIFFERENT
+    return if(repeated) DiaryState.REPEATED else DiaryState.SPIKE
+}
 
 internal val DiaryMetric.descriptive get()=key.endsWith(".all") || key.endsWith(".cold") ||
     key in setOf("mis","knock","imtOpen","starts","tpChanges","dips","hotSeconds","lowSeconds",
-        "maf","map","angle","inject","advance","retard","mil","dtc","oilNow")
+        "maf","map","angle","inject","advance","retard","mil","dtc","oilNow","ambient","startAir","idlePct")
 
 internal fun ServiceMark.nextDay()=dayOf(time).plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
@@ -199,9 +234,13 @@ internal fun DiaryMetric.matchesStart(e: HealthEntry,reference: HealthEntry): Bo
 internal data class Trend(
     val points: List<Pair<HealthEntry,Double>>,
     val base: Double?=null, val current: Double?=null,
-    val radius: Double?=null, val state: DiaryState=DiaryState.EMPTY
+    val radius: Double?=null, val state: DiaryState=DiaryState.EMPTY,
+    val initial: Double?=null, val gradual: Boolean=false, val rolling: Double?=null,
+    val earlyDrift: Boolean=false, val anchored: Boolean=false
 ) {
     val delta get()=if (base!=null && current!=null) current-base else null
+    val percent get()=if (base!=null && base>0.0001) delta?.let { it*100/base } else null
+    val lastId get()=points.lastOrNull()?.first?.id
 }
 internal fun dayOf(ms: Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
 
@@ -226,9 +265,17 @@ internal fun Trend.distanceChange(rows: List<HealthEntry>): Pair<Double,Double>?
     return (points.takeLast(3).map { it.second }.middle()-initial)*1000/km to km
 }
 
-internal fun DiaryMetric.trend(rows: List<HealthEntry>,since: Long=0,limit: Double=minChange): Trend {
+internal fun DiaryMetric.compatible(e: HealthEntry): Boolean {
+    if (e.diary.revision>=DIARY_VERSION) return true
+    if (e.diary.revision==0) return false
+    return !(key.startsWith("shift") && !key.endsWith(".all") && !key.endsWith(".cold") ||
+        key.substringBefore(".") in setOf("idle","maf","map","angle","inject","advance","rpmError","angleError"))
+}
+
+internal fun DiaryMetric.trend(rows: List<HealthEntry>,since: Long=0,limit: Double=minChange,
+                               history: List<HealthEntry> = rows): Trend {
     val candidates=rows.mapNotNull { e ->
-        if (e.timeMs<since || e.diary.partial || e.diary.revision==0 ||
+        if (e.timeMs<since || e.diary.partial || !compatible(e) ||
             (e.diary.stats[key]?.count ?: 1)<minSamples) null
         else value(e)?.takeIf { it.isFinite() }?.let { e to it }
     }
@@ -247,10 +294,28 @@ internal fun DiaryMetric.trend(rows: List<HealthEntry>,since: Long=0,limit: Doub
     val base=old.middle()
     val median=recent.middle()
     val radius=maxOf(limit,old.map { abs(it-base) }.middle()*3)
-    val state=when {
-        recent.all { it>base+radius } || recent.all { it<base-radius } -> DiaryState.REPEATED
-        abs(last-base)>radius -> DiaryState.SPIKE
-        else -> DiaryState.USUAL
-    }
-    return Trend(points,base,median,radius,state)
+    fun outside(center: Double,band: Double)=recent.all { it>center+band } || recent.all { it<center-band }
+    val first=if(history===rows) points.take(5).map { it.second }
+        else history.asSequence().filter { e ->
+            e.timeMs>=since && e.timeMs<points[points.size-3].first.timeMs &&
+                !e.diary.partial && compatible(e) && matchesStart(e,points.last().first) &&
+                (e.diary.stats[key]?.count ?: 1)>=minSamples
+        }.mapNotNull(::value).take(5).toList().takeIf { it.size==5 } ?: points.take(5).map { it.second }
+    val initial=first.middle()
+    val originalBand=maxOf(limit,first.map { abs(it-initial) }.middle()*3)
+    // A persistent drift can hide inside an expanding rolling band. Require
+    // agreement across three disjoint blocks, not just two distant end points.
+    val center=points.subList(5,points.size-3).map { it.second }
+    val gradual=points.size>=12 && center.middle().let { (it-initial)*(median-it)>0 }
+    val shifted=outside(initial,originalBand)
+    if (shifted && !outside(base,radius) && (gradual || points.size>=12 || history.size>rows.size))
+        return Trend(points,initial,median,originalBand,changeState(median-initial,true),initial,gradual,base,anchored=true)
+    // An early hint stays informational, never a warning or push notification.
+    val early=gradual && !shifted && abs(median-initial)>=originalBand*0.6 &&
+        points.takeLast(10).zipWithNext().count { (a,b) -> (b.second-a.second)*(median-initial)>0 }>=7
+    val repeated=outside(base,radius)
+    val spike=!repeated && abs(last-base)>radius
+    val current=if(spike) last else median
+    val state=if(repeated || spike) changeState(current-base,repeated) else DiaryState.USUAL
+    return Trend(points,base,current,radius,state,initial,rolling=base,earlyDrift=early && state==DiaryState.USUAL)
 }

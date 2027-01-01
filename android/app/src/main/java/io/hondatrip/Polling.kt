@@ -323,6 +323,8 @@ class Polling(
         val mode=if (hondaActive) priority.title else Ui.obdOnly
         progress("$mode · ${pace.title} · $bus")
         var consecutive = 0
+        var syncDue=clock()+30000
+        var syncPending=false
         while (active()) {
             if (vehicle?.busy==true) {
                 readVehicle(vehicle,active)
@@ -340,7 +342,11 @@ class Polling(
                 Thread.sleep(cadence.pace.delay(150L))
                 continue
             }
-            val q = rotation.next(disabled) ?: error(Ui.noSupportedGroups)
+            // Insert an occasional gearbox reading after 24D5, without
+            // breaking the paired 2480/2610 requests or displacing a fast query.
+            val q = if (syncPending && hondaActive && "2224D2" !in disabled) "2224D2"
+                else rotation.next(disabled) ?: error(Ui.noSupportedGroups)
+            syncPending=false
             val result = if (q == "2224D4") {
                 val raw24d4 = exchangeReadOnly("2224D4", UnverifiedProbe.tcmTarget)
                 if (raw24d4.status == "OK") {
@@ -361,6 +367,9 @@ class Polling(
                 if (n>=2 || result.payload.startsWith("7F") || result.status.contains("Маска")) disabled+=q
                 if (++consecutive>=12) error(Ui.noResponseCheckAdapterAndIgnition)
             }
+            if (!ok || q=="2224D2") syncDue=clock()+30000
+            if (ok && priority==Priority.DAILY && q=="2224D5" && clock()>=syncDue &&
+                "2224D2" in queries && cadence.pace!=Pace.CALM) syncPending=true
             if (cadence.observe(ok))
                 progress(Ui.gentleAutomaticallySlowedAfterErrors)
             Thread.sleep(cadence.pace.delay(result.end-result.start))

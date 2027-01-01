@@ -64,6 +64,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                                        onScanFaults: ()->Unit = {},
                                        onStartFcan: (FcanChannel)->Unit = {},
                                        onExportCsv: (String)->Unit = {},
+                                       onDiaryDetail: (Boolean)->Unit = {},
                                        onDiaryReplay: (String,Long)->Unit = { _,_ -> },
                                        home: ()->Unit) {
     var key by rememberSaveable { mutableStateOf("") }
@@ -164,10 +165,10 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
                                 verticalAlignment=Alignment.CenterVertically) {
-                                M3IconBox(bg=warnContainer,fg=warnAmber) {
-                                    Icon(Icons.Default.Star,null,Modifier.size(19.dp))
+                                M3IconBox(bg=tint,fg=blue) {
+                                    Icon(painterResource(R.drawable.diagnostic),null,Modifier.size(19.dp))
                                 }
-                                M3Pill("FK2", tint, MaterialTheme.colorScheme.onSecondaryContainer)
+                                if(diary?.changed==true) StatusTag(diaryText("Сдвиг","Change"),warnAmber)
                             }
                             Text(Ui.healthJournal,style=MaterialTheme.typography.titleSmall)
                             Small(diary?.label ?: Ui.healthJournalSummary)
@@ -222,7 +223,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
             AnalysisView.ACTUATORS -> ActuatorsPage(p)
             AnalysisView.CAR,AnalysisView.FREEZE -> VehiclePage(p,current==AnalysisView.FREEZE,home) { select(AnalysisView.REPORTS) }
             AnalysisView.REPORTS -> HdsReportsPage()
-            AnalysisView.HEALTH -> HealthJournalPage(decoder,p.active,{select(null)},onDiaryReplay)
+            AnalysisView.HEALTH -> HealthJournalPage(decoder,p.active,{select(null)},onDiaryReplay,onDiaryDetail)
             else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=20.dp),
                 verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 if (current==AnalysisView.GUIDE) {

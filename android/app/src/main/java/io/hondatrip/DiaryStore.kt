@@ -36,7 +36,7 @@ private val keyPattern=Regex("[A-Za-z0-9.]{1,40}")
 internal fun DataInputStream.readDiaryData(): DiaryData {
     fun finite()=readDouble().also { require(it.isFinite()) }
     fun optional()=if (readBoolean()) finite() else null
-    val rev=sizeUpTo(1)
+    val rev=sizeUpTo(DIARY_VERSION)
     val preset=readUTF()
     val partial=readBoolean()
     val misses=sizeUpTo(Int.MAX_VALUE)
@@ -119,6 +119,10 @@ internal fun sameTrip(a: HealthEntry,b: HealthEntry): Boolean {
     return csv.timeMs>=live.timeMs && csv.timeMs+csv.durationSec*1000L<=live.timeMs+live.durationSec*1000L+999
 }
 
+internal fun canUpgrade(old: HealthEntry,next: HealthEntry)=old.diary.revision<next.diary.revision &&
+    !next.diary.partial && kotlin.math.abs(old.timeMs-next.timeMs)<=5000 &&
+    kotlin.math.abs(old.durationSec-next.durationSec)<=5
+
 internal object DiaryStore {
     private fun SQLiteDatabase.putTrip(car: String,e: HealthEntry) {
         val bytes=ByteArrayOutputStream()
@@ -158,7 +162,13 @@ internal object DiaryStore {
     }
 
     fun save(ctx: Context,car: String,entry: HealthEntry)=access(ctx) { putTrip(car,entry) }
-    fun mark(ctx: Context,car: String,m: ServiceMark)=access(ctx) { putMark(car,m) }
+    fun mark(ctx: Context,car: String,m: ServiceMark)=access(ctx) {
+        execSQL("INSERT OR REPLACE INTO service(car,id,stamp,kind,km,note) VALUES(?,?,?,?,?,?)",
+            arrayOf(car,m.id,m.time,m.kind,m.km,m.note))
+    }
+    fun removeMark(ctx: Context,car: String,id: String)=access(ctx) {
+        delete("service","car=? AND id=?",arrayOf(car,id))
+    }
     fun cars(ctx: Context)=access(ctx) {
         val names=linkedSetOf(DEFAULT_CAR,ctx.diaryCar())
         rawQuery("SELECT car FROM trips UNION SELECT car FROM service",null).use { c ->
@@ -181,7 +191,7 @@ internal object DiaryStore {
             val old=existing[e.id] ?: existing.values.find { sameTrip(it,e) }
             val next=when {
                 old==null -> e
-                old.diary.revision<e.diary.revision && kotlin.math.abs(old.durationSec-e.durationSec)<=5 -> e.copy(id=old.id)
+                canUpgrade(old,e) -> e.copy(id=old.id,source=old.source)
                 old.diary.partial && !e.diary.partial && e.durationSec>=old.durationSec -> e.copy(id=old.id)
                 else -> continue
             }
@@ -191,6 +201,25 @@ internal object DiaryStore {
         }
         incoming.marks.forEach { putMark(car,it) }
         added
+    }
+
+    // Upgrade complete recordings only. Never replace a full live summary
+    // with a recording that covered just part of it, or bind it to another car.
+    fun upgrade(ctx: Context,car: String,book: DiaryBook,decoder: Decoder): DiaryBook {
+        val dir=File(ctx.filesDir,"trips")
+        val updates=book.entries.mapNotNull { old ->
+            if(old.diary.revision>=DIARY_VERSION || old.diary.partial) return@mapNotNull null
+            val name=old.diary.files.singleOrNull()?.name ?: old.id.takeIf { old.source=="csv" && validDiaryFile(it) }
+                ?: return@mapNotNull null
+            val file=File(dir,name)
+            if(!file.isFile) return@mapNotNull null
+            val next=parseTripHealthCsv(file,decoder) ?: return@mapNotNull null
+            if(!canUpgrade(old,next)) return@mapNotNull null
+            next.copy(id=old.id,source=old.source,diary=next.diary.copy(preset=old.diary.preset))
+        }
+        if(updates.isEmpty()) return book
+        merge(ctx,car,DiaryBook(updates))
+        return read(ctx,car)
     }
 
     fun scan(ctx: Context,car: String,decoder: Decoder): Pair<Int,Int> {
