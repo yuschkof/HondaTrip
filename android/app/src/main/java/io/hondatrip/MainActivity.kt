@@ -350,6 +350,7 @@ class MainActivity : ComponentActivity() {
                             hasAdapter=selectedAddress.isNotEmpty(),
                             onScanFaults={ start("",selectedAddress,honda,scan=true) },
                             onStartFcan={ ch -> start("",selectedAddress,honda,fcan=true,fcanChannel=ch) },
+                            onDiaryReplay={ name,ms -> start(name,resumeAt=ms) },
                             onExportCsv={ name -> save=name; export.launch(name) }) { page=0 }
                         2 -> Trips(files,p.active,library,decoder,{ file,ms -> start(file.name,resumeAt=ms) },{ save=it.name; export.launch(save) },
                             importing,importResult) { importTrips.launch(arrayOf("*/*")) }

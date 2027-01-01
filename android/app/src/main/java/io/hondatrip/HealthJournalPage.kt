@@ -1,579 +1,531 @@
 package io.hondatrip
 
-import android.widget.Toast
+import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Locale
+import kotlin.math.roundToInt
 
-private val entryDateFmt = DateTimeFormatter.ofPattern("dd.MM HH:mm").withZone(ZoneId.systemDefault())
-private val shiftPairs = listOf("1→2", "2→3", "3→4", "4→5", "5→6")
+internal fun diaryDate(t: Long)=Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault())
+    .format(DateTimeFormatter.ofPattern("dd.MM.yy HH:mm",uiLocale))
+internal fun HealthEntry.tripTitle()=diaryDate(timeMs)+" · "+replayClock(durationSec*1000L)
 
-private fun fmtNum(v: Double?, digits: Int = 2): String =
-    v?.let { String.format(Locale.ROOT, "%.${digits}f", it).replace('.', decimalSeparator) } ?: "—"
+private val periods get()=listOf(diaryText("30 дней","30 days"),diaryText("90 дней","90 days"),
+    diaryText("Год","Year"),diaryText("Всё время","All time"),diaryText("После работ","After service"),
+    diaryText("Этот сезон","This season"))
 
-private fun fmtSigned(v: Double?, digits: Int = 2, unit: String = ""): String {
-    if (v == null) return "—"
-    val sign = if (v > 0.0001) "+" else ""
-    val s = "$sign${fmtNum(v, digits)}"
-    return if (unit.isEmpty()) s else "$s $unit"
+internal fun DiaryState.label()=when (this) {
+    DiaryState.EMPTY -> diaryText("Нет замеров","No readings")
+    DiaryState.OBSERVED -> diaryText("Только замеры","Readings only")
+    DiaryState.LEARNING -> diaryText("Собираем историю","Building history")
+    DiaryState.USUAL -> diaryText("В обычном диапазоне","Usual range")
+    DiaryState.SPIKE -> diaryText("Отклонение","Deviation")
+    DiaryState.REPEATED -> diaryText("Изменение повторяется","Repeated change")
+    DiaryState.CHECK -> diaryText("Проверь показания","Check readings")
+}
+
+@Composable internal fun DiaryState.tone()=when(this) {
+    DiaryState.USUAL -> mint
+    DiaryState.CHECK -> accent
+    DiaryState.SPIKE, DiaryState.REPEATED -> if (paper.luminance()>0.5f) Color(0xFF905400) else warnAmber
+    else -> muted
+}
+
+
+@Composable internal fun DiaryChart(m: DiaryMetric,entries: List<HealthEntry>,trend: Trend,
+                                    compact: Boolean=false,service: ServiceMark?=null,select: ((HealthEntry)->Unit)?=null) {
+    val rows=if (compact) entries.takeLast(16) else entries
+    val points=remember(rows,m) { rows.map { m.value(it) } }
+    val eligible=remember(trend) { trend.points.mapTo(hashSetOf()) { it.first.id } }
+    val divider=remember(service,rows) { service?.let { mark -> rows.indexOfFirst { it.timeMs>=mark.nextDay() } } }
+    val nonempty=points.filterNotNull()
+    if (nonempty.isEmpty()) return
+    val baseline=trend.base
+    val spread=trend.radius
+    val mid=baseline ?: nonempty.middle()
+    val band=spread ?: m.minChange
+    val low=minOf(nonempty.min(),mid-band*1.25)
+    val high=maxOf(nonempty.max(),mid+band*1.25)
+    val line=if (trend.state==DiaryState.REPEATED || trend.state==DiaryState.CHECK) trend.state.tone() else blue
+    val fill=tint
+    val axis=muted.copy(alpha=0.45f)
+    val desc=m.title+" · "+m.format(nonempty.first())+" → "+m.format(nonempty.last())
+    val touch=if (select==null) Modifier else Modifier.pointerInput(rows,points) {
+        detectTapGestures { offset ->
+            val pos=((offset.x-4.dp.toPx())/(size.width-8.dp.toPx())*rows.lastIndex).roundToInt()
+            points.indices.filter { points[it]!=null }.minByOrNull { kotlin.math.abs(it-pos) }?.let { select(rows[it]) }
+        }
+    }
+    Canvas(Modifier.fillMaxWidth().height(if(compact) 26.dp else 116.dp)
+        .semantics { contentDescription=desc }.then(touch)) {
+        val pad=4.dp.toPx()
+        fun y(v: Double)=pad+(size.height-2*pad)*((high-v)/(high-low)).toFloat()
+        if (baseline!=null && !compact) {
+            val top=y(mid+band)
+            drawRect(fill,Offset(0f,top),androidx.compose.ui.geometry.Size(size.width,y(mid-band)-top))
+            drawLine(axis,Offset(0f,y(mid)),Offset(size.width,y(mid)),1.dp.toPx())
+        }
+        if (!compact && divider!=null && divider>0) {
+            val x=pad+(size.width-2*pad)*(divider-0.5f)/points.lastIndex
+            drawLine(axis,Offset(x,0f),Offset(x,size.height),2.dp.toPx())
+        }
+        var last: Offset?=null
+        for ((i,value) in points.withIndex()) {
+            if (value==null) { last=null; continue }
+            val x=if (points.size==1) size.width/2 else pad+(size.width-2*pad)*i/points.lastIndex
+            val current=Offset(x,y(value))
+            if (rows[i].id !in eligible) {
+                drawCircle(axis,if(compact) 2.dp.toPx() else 3.dp.toPx(),current,style=Stroke(1.5.dp.toPx()))
+                last=null
+                continue
+            }
+            last?.let { drawLine(line,it,current,if(compact) 1.6.dp.toPx() else 2.dp.toPx(),StrokeCap.Round) }
+            if (!compact || last==null || i==points.lastIndex) drawCircle(line,
+                if (compact) 2.dp.toPx() else if(i==points.lastIndex) 4.dp.toPx() else 2.5.dp.toPx(),current)
+            last=current
+        }
+    }
+}
+
+@Composable internal fun DiaryRow(title: String,description: String="",value: String="",go: (() -> Unit)?=null) {
+    Row(Modifier.fillMaxWidth().then(if(go!=null) Modifier.clickable(onClick=go) else Modifier)
+        .heightIn(min=48.dp).padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically,
+        horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(title,style=MaterialTheme.typography.titleSmall)
+            if (description.isNotEmpty()) Small(description)
+        }
+        if (value.isNotEmpty()) Text(value,style=MaterialTheme.typography.titleSmall,color=ink,
+            modifier=Modifier.widthIn(max=126.dp))
+        if (go!=null) Icon(painterResource(R.drawable.diary_arrow),null,tint=muted,modifier=Modifier.size(18.dp))
+    }
+}
+
+@Composable private fun DiaryTile(m: DiaryMetric,rows: List<HealthEntry>,trend: Trend,open: ()->Unit,
+                                  modifier: Modifier) {
+    val last=remember(m,rows) { rows.lastOrNull { m.value(it)!=null } }
+    val state=trend.state
+    val delta=if (state==DiaryState.SPIKE && trend.base!=null) trend.points.last().second-trend.base else trend.delta
+    val same=last!=null && last==rows.lastOrNull()
+    val caption=when {
+        last==null -> DiaryState.EMPTY.label()
+        !same -> diaryDate(last.timeMs).take(8)
+        last.diary.partial -> diaryText("Неполная запись","Partial session")
+        last.diary.revision==0 -> diaryText("Из архива","Legacy")
+        state==DiaryState.CHECK -> state.label()
+        last.id!=trend.points.lastOrNull()?.first?.id -> diaryText("Вне сравнения","Not compared")
+        delta!=null && state==DiaryState.USUAL -> diaryText("Как обычно","Usual range")
+        delta!=null -> diaryText("Сдвиг ","Change ")+m.format(delta,true)
+        m.key=="mis" -> diaryText("За поездку","This trip")
+        m.key=="knock" -> diaryText("Под нагрузкой и на ХХ","All modes")
+        m.key=="oil" && last.oilLow!=null -> diaryText("Порог ","Threshold ")+m.format(last.oilLow)
+        state==DiaryState.OBSERVED -> diaryText("За поездку","This trip")
+        else -> diaryText("Для сравнения ","Eligible trips ")+trend.points.size+" / 8"
+    }
+    Surface(modifier=modifier,shape=MaterialTheme.shapes.medium,color=sheet,onClick=open) {
+        Column(Modifier.fillMaxSize().padding(horizontal=13.dp,vertical=11.dp),
+            verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            Text(m.title,style=MaterialTheme.typography.labelMedium,color=muted)
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                Text(m.format(last?.let(m::value),m.key=="mis"),style=MaterialTheme.typography.titleLarge)
+                if (trend.points.size>1 && LocalDensity.current.fontScale<=1.15f) {
+                    Box(Modifier.weight(1f)) { DiaryChart(m,rows,trend,true) }
+                }
+            }
+            Text(caption,style=MaterialTheme.typography.labelMedium,color=if (same) state.tone() else muted)
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun HealthJournalPage(decoder: Decoder) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val tripsDir = remember { File(context.filesDir, "trips") }
-    var entries by remember { mutableStateOf<List<HealthEntry>?>(null) }
-    var scanning by remember { mutableStateOf(false) }
+@Composable private fun DiaryTabs(tab: Int,onTab: (Int)->Unit) {
+    val tabs=listOf("i-SHIFT",Ui.tabEngine,Ui.tabTrips)
+    if (LocalDensity.current.fontScale>1.15f) {
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            tabs.forEachIndexed { i,t -> FilterChip(tab==i,{onTab(i)},{Text(t)}) }
+        }
+    } else SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        tabs.forEachIndexed { i,t ->
+            SegmentedButton(tab==i,{onTab(i)},SegmentedButtonDefaults.itemShape(i,tabs.size),
+                icon={}) { Text(t,style=MaterialTheme.typography.labelMedium,
+                    fontWeight=if(tab==i) FontWeight.Bold else FontWeight.Normal) }
+        }
+    }
+}
+
+@Composable private fun TileGrid(metrics: List<DiaryMetric>,rows: List<HealthEntry>,trends: Map<String,Trend>,
+                                 open: (String)->Unit) {
+    val columns=if (LocalDensity.current.fontScale>1.35f) 1 else 2
+    Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        metrics.chunked(columns).forEach { pair ->
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                for (m in pair) DiaryTile(m,rows,trends.getValue(m.key),{open(m.key)},Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable private fun Changes(rows: List<HealthEntry>,metrics: List<DiaryMetric>,trends: Map<String,Trend>,
+                                open: (String)->Unit) {
+    val alerts=metrics.filter { trends.getValue(it.key).state in listOf(DiaryState.REPEATED,DiaryState.CHECK,DiaryState.SPIKE) &&
+        trends.getValue(it.key).points.lastOrNull()?.first?.id==rows.lastOrNull()?.id }
+        .sortedByDescending { trends.getValue(it.key).state }
+    val count=trends.values.count { it.state==DiaryState.USUAL && it.points.lastOrNull()?.first?.id==rows.lastOrNull()?.id }
+    if (alerts.isEmpty()) {
+        Sheet {
+            Text(if (count==0) diaryText("Собираем историю","Building history") else
+                diaryText("Без заметных изменений","No clear changes"),style=MaterialTheme.typography.titleMedium)
+            Small(if(count>0) diaryText("В привычном диапазоне: $count","Within the usual range: $count")
+                else diaryText("Для сравнения нужны 5 прежних и 3 новые поездки в похожих условиях.",
+                    "Comparison needs 5 earlier and 3 recent trips in similar conditions."))
+        }
+    } else {
+        Sheet {
+            for (m in alerts.take(4)) {
+                val t=trends.getValue(m.key)
+                val value=if (t.state==DiaryState.SPIKE) t.points.last().second else t.current
+                val text=if (t.base==null) m.format(value) else m.format(t.base)+" → "+m.format(value)
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    M3IconBox(warnContainer,t.state.tone()) { Icon(Icons.Default.Info,null,Modifier.size(20.dp)) }
+                    Box(Modifier.weight(1f)) { DiaryRow(m.title,t.state.label()+" · "+text) { open(m.key) } }
+                }
+            }
+            val first=alerts.first()
+            if (trends.getValue(first.key).base!=null) DiaryChart(first,rows,trends.getValue(first.key))
+        }
+    }
+}
+
+@Composable private fun DiaryCatalog(metrics: List<DiaryMetric>,rows: List<HealthEntry>,trends: Map<String,Trend>,
+                                     open: (String)->Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val visible=remember(metrics,query,rows,english) {
+        metrics.filter { (it.title+" "+it.code).contains(query.trim(),ignoreCase=true) }
+            .sortedByDescending { m -> rows.any { m.value(it)!=null } }
+    }
+    Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,
+            label={Text(diaryText("Показатель или код","Metric or code"))})
+        LazyColumn(verticalArrangement=Arrangement.spacedBy(3.dp)) {
+            items(visible,key={it.key}) { m ->
+                val last=rows.lastOrNull { m.value(it)!=null }
+                Surface(color=sheet,shape=MaterialTheme.shapes.small) {
+                    Box(Modifier.padding(horizontal=14.dp)) {
+                        DiaryRow(m.title,if(last==null) m.code else diaryDate(last.timeMs).take(8)+" · "+trends.getValue(m.key).state.label(),
+                            m.format(last?.let { m.value(it) })) { open(m.key) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable internal fun HealthJournalPage(decoder: Decoder,active: Boolean,close: ()->Unit,replay: (String,Long)->Unit) {
+    val ctx=LocalContext.current
+    val prefs=remember { ctx.getSharedPreferences("diary",Context.MODE_PRIVATE) }
+    val scope=rememberCoroutineScope()
+    var car by rememberSaveable { mutableStateOf(ctx.diaryCar()) }
+    var book by remember { mutableStateOf<DiaryBook?>(null) }
+    var cars by remember { mutableStateOf(listOf(car)) }
+    var tab by rememberSaveable { mutableIntStateOf(-1) }
+    var period by rememberSaveable { mutableIntStateOf(0) }
     var banner by remember { mutableStateOf("") }
-    var tab by rememberSaveable { mutableIntStateOf(0) } // 0 = i-SHIFT, 1 = Engine, 2 = Trips
-    var shiftPair by rememberSaveable { mutableIntStateOf(0) }
-    var expandedId by remember { mutableStateOf<String?>(null) }
-
-    val exportCsv = rememberLauncherForActivityResult(CreateDocument("text/csv")) { uri ->
-        val list = entries.orEmpty()
-        if (uri != null && list.isNotEmpty()) scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use {
-                        it.write(exportHealthCsv(list))
-                    }
-                }.isSuccess
-            }
-            Toast.makeText(context, if (ok) Ui.journalExported else Ui.exportFailed, Toast.LENGTH_LONG).show()
-        }
-    }
-
-    fun scan(silent: Boolean) {
-        if (scanning) return
-        scanning = true
+    var busy by remember { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf(false) }
+    var choosePeriod by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf("") }
+    var restored by remember { mutableStateOf<DiaryBook?>(null) }
+    var stack by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    val screen=stack.lastOrNull().orEmpty()
+    var version by remember { mutableIntStateOf(0) }
+    val error=diaryText("Не удалось открыть или сохранить дневник. Проверь файл и свободное место.",
+        "Could not open or save the diary. Check the file and free space.")
+    fun open(id: String) { stack=stack+id }
+    fun back() { if (stack.isEmpty()) close() else stack=stack.dropLast(1) }
+    BackHandler { back() }
+    fun runJob(work: () -> String) {
+        if (busy) return
+        busy=true
+        banner=""
         scope.launch {
-            val (added, all) = withContext(Dispatchers.IO) {
-                val existing = runCatching { healthJournal(context) }.getOrDefault(emptyList())
-                val found = scanSavedFk2Trips(tripsDir, decoder, existing.map { it.id }.toSet())
-                val merged = if (found.isNotEmpty()) runCatching { healthJournal(context, found) }.getOrDefault(existing) else existing
-                (merged.size - existing.size).coerceAtLeast(0) to merged
-            }
-            entries = all
-            scanning = false
-            if (!silent) banner = if (added > 0) Ui.scannedNewTrips(added) else Ui.noNewTripsFound
+            try {
+                banner=withContext(Dispatchers.IO) { work() }
+                refresh++
+            } catch (e: Exception) { banner=error }
+            finally { busy=false }
         }
     }
-
-    LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) { runCatching { healthJournal(context) }.getOrDefault(emptyList()) }
-        entries = loaded
-        if (loaded.isEmpty()) scan(silent = true)
-    }
-
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val list = entries
-        if (list == null) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            return@Column
+    fun scan() {
+        val selected=car
+        runJob {
+            val (added,skipped)=DiaryStore.scan(ctx,selected,decoder)
+            diaryText("Обновлено: $added · не прочитано: $skipped","Updated: $added · unreadable: $skipped")
         }
-        if (list.isEmpty()) {
-            Sheet {
-                Text(Ui.noHealthEntries, style = MaterialTheme.typography.titleMedium)
-                Small(Ui.noHealthEntriesHint)
-                OutlinedButton(enabled = !scanning, onClick = { scan(silent = false) }) {
-                    if (scanning) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(Ui.scanSavedTrips)
+    }
+    LaunchedEffect(car,active,refresh) {
+        try {
+            val current=withContext(Dispatchers.IO) {
+                var loaded=DiaryStore.read(ctx,car)
+                val names=DiaryStore.cars(ctx)
+                if (loaded.entries.isEmpty() && names.size==1 && car==DEFAULT_CAR && !active && refresh==0) {
+                    DiaryStore.scan(ctx,car,decoder)
+                    loaded=DiaryStore.read(ctx,car)
                 }
+                loaded to names
             }
-            return@Column
-        }
-
-        // Top 2x3 traffic-light summary grid
-        SummaryGrid(list) { targetTab -> tab = targetTab }
-
-        // 3 tabs: i-SHIFT / Engine / Trips
-        val tabs = listOf("i-SHIFT", Ui.tabEngine, Ui.tabTrips)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            tabs.forEachIndexed { i, title ->
-                SegmentedButton(selected = tab == i, onClick = { tab = i },
-                    shape = SegmentedButtonDefaults.itemShape(i, tabs.size)) { Text(title) }
-            }
-        }
-
-        if (banner.isNotEmpty()) Note(banner)
-
-        when (tab) {
-            0 -> GearboxTab(list, shiftPair) { shiftPair = it }
-            1 -> EngineTab(list)
-            else -> TripsTab(list, scanning, expandedId,
-                onExpand = { expandedId = if (expandedId == it) null else it },
-                onScan = { scan(silent = false) },
-                onExport = { exportCsv.launch("H-Shift-health.csv") })
+            book=current.first
+            cars=current.second
+            if (tab<0 && current.first.entries.isNotEmpty()) tab=if (current.first.entries.last().hasGearboxData) 0 else 1
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { banner=error }
+    }
+    val selectedBook=book ?: DiaryBook(emptyList())
+    val all=selectedBook.entries
+    val marks=selectedBook.marks
+    val currentTab=tab.coerceAtLeast(0)
+    val engine=currentTab==1
+    val metrics=if(engine) engineMetrics else gearboxMetrics
+    val pinKey="pins.$car.$engine"
+    val pins=remember(pinKey,version,all) {
+        val pinned=prefs.getString(pinKey,null)?.split(",").orEmpty().mapNotNull { diaryMetrics[it] }.filter { it.engine==engine }
+        if(pinned.size==6) pinned else defaultTiles[if(engine) 1 else 0].map { k ->
+            val key=if (k=="shift23" && all.none { it.diary.stats.containsKey(k) }) "shift23.all" else k
+            diaryMetrics.getValue(key)
         }
     }
-}
-
-@Composable private fun SummaryGrid(list: List<HealthEntry>, openTab: (Int) -> Unit) {
-    val lastTp = list.lastOrNull { it.tpLong != null }
-    val lastFr = list.lastOrNull { it.frGa != null || it.frSpread != null }
-    val minVb = list.mapNotNull { it.minVbAmt }.minOrNull()
-    val dips12 = list.sumOf { it.vbDips12 }
-    val lastS12 = list.lastOrNull { it.shift12 != null }
-    val lastMf = list.lastOrNull { it.misfireMax != null }
-    val lastOilActive = list.lastOrNull { it.oilActive && it.oilRef != null }
-
-    val tiles = listOf(
-        TileData(Ui.tileTp, lastTp?.tpLong?.let { "${fmtNum(it)} ${Ui.mm}" } ?: "—",
-            ok = lastTp?.tpLong?.let { it in 7.5..14.0 } ?: true, tab = 0),
-        TileData(Ui.tileFriction, lastFr?.let { "GA ${it.frGa ?: "—"} · Δ${it.frSpread ?: "—"}" } ?: "—",
-            ok = lastFr?.let { (it.frSpread ?: 0) < 80 && (it.frGa ?: 300) in 200..700 } ?: true, tab = 0),
-        TileData(Ui.tilePower, minVb?.let { "${fmtNum(it)} V" } ?: "—",
-            ok = (minVb ?: 14.0) >= 12.0 && dips12 == 0, tab = 0),
-        TileData(Ui.tileShifts, lastS12?.shift12?.let { "${fmtNum(it)}s" + if (lastS12.shiftCold) " *" else "" } ?: "—",
-            ok = (lastS12?.shift12 ?: 0.0) <= 1.15, tab = 0),
-        TileData(Ui.tileMisfires, lastMf?.let { "+${it.misfireDelta}" } ?: "—",
-            ok = (lastMf?.misfireDelta ?: 0) <= 5, tab = 1),
-        TileData(Ui.tileOil, lastOilActive?.let {
-            val m = if (it.oilLow != null) fmtSigned(it.oilRef!! - it.oilLow, 1) else ""
-            "${fmtNum(it.oilRef, 1)} $m".trim()
-        } ?: "—",
-            ok = lastOilActive?.let { it.oilLow == null || (it.oilRef!! - it.oilLow) > 3.0 } ?: true, tab = 1)
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        tiles.chunked(2).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { t ->
-                    Surface(shape = MaterialTheme.shapes.medium, color = sheet,
-                        modifier = Modifier.weight(1f).clickable { openTab(t.tab) }) {
-                        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.size(8.dp).background(if (t.ok) mint else accent, CircleShape))
-                            Column(Modifier.weight(1f)) {
-                                Small(t.label)
-                                Text(t.value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                            }
-                        }
+    val rows=remember(all,period,marks,currentTab) {
+        val end=all.lastOrNull()?.let { dayOf(it.timeMs) }
+        val cutoff=listOf(30,90,365).getOrNull(period)?.let { end?.minusDays(it-1L) }
+        val mark=marks.firstOrNull { mark -> currentTab==2 || metrics.any(mark::applies) }?.nextDay()
+        all.filter { e -> when {
+            cutoff!=null -> !dayOf(e.timeMs).isBefore(cutoff)
+            period==4 -> mark!=null && e.timeMs>=mark
+            period==5 && end!=null -> dayOf(e.timeMs).monthValue%12/3==end.monthValue%12/3
+            else -> true
+        } }
+    }
+    fun threshold(m: DiaryMetric)=prefs.getString("step.$car.${m.key}",null)?.toDoubleOrNull() ?: m.minChange
+    val trends=remember(metrics,rows,marks,version,car) {
+        metrics.associate { m -> m.key to m.trend(rows,marks.firstOrNull { it.applies(m) }?.nextDay() ?: 0,threshold(m)) }
+    }
+    var exportMode by rememberSaveable { mutableStateOf("") }
+    val output=rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
+        if (uri!=null) {
+            val mode=exportMode
+            val snapshot=selectedBook
+            val chosen=rows
+            val selectedMetrics=metrics
+            runJob {
+                checkNotNull(ctx.contentResolver.openOutputStream(uri)).use { stream ->
+                    when(mode) {
+                        "backup" -> snapshot.backup(stream)
+                        "report" -> stream.bufferedWriter().use { it.write(diaryReport(chosen,selectedMetrics,snapshot.marks)) }
+                        else -> stream.bufferedWriter().use { it.write(exportHealthCsv(snapshot.entries)) }
                     }
                 }
+                diaryText("Файл сохранён","File saved")
             }
         }
     }
-}
-
-private data class TileData(val label: String, val value: String, val ok: Boolean, val tab: Int)
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable private fun GearboxTab(list: List<HealthEntry>, shiftPair: Int, onShiftPair: (Int) -> Unit) {
-    // 1. Contact point TPLONG
-    val tpList = list.filter { it.tpLong != null }
-    if (tpList.isNotEmpty()) {
-        val pts = tpList.map { it.tpLong!! }
-        val last = tpList.last()
-        val diverged = (last.tpMedium != null && kotlin.math.abs(last.tpMedium - last.tpLong!!) >= 0.05) ||
-            (last.tpShort != null && kotlin.math.abs(last.tpShort - last.tpLong!!) >= 0.05)
-        TrendCard(
-            title = Ui.trendContactPoints,
-            headline = "${fmtNum(pts.last())} ${Ui.mm}",
-            subtitle = buildString {
-                if (pts.size > 1) append("${Ui.deltaFromFirst(fmtSigned(pts.last() - pts.first(), 2, Ui.mm))} · ")
-                append(if (english) "HDS 7–14 · TCM 7.5–15.0" else "HDS 7–14 · TCM 7,5–15,0")
-            },
-            statusOk = pts.last() in 7.5..14.0 && !diverged,
-            values = pts,
-            refLow = 7.0,
-            refHigh = 14.0,
-            lineColor = blue,
-            extraNote = if (diverged) Ui.tpDivergedNote else null
-        )
-    }
-
-    // 2. Friction FRCOEFGA + spread bar
-    val frList = list.filter { it.frGa != null || it.frSpread != null }
-    if (frList.isNotEmpty()) {
-        val last = frList.last()
-        val gaVals = frList.mapNotNull { it.frGa?.toDouble() }
-        val spread = last.frSpread
-        val spreadOk = (spread ?: 0) < 80 && (last.frGa ?: 300) in 200..700
-        Sheet {
-            CardHeader(Ui.trendFriction, spreadOk)
-            Text("GA ${last.frGa ?: "—"}  ·  ${Ui.frictionSpread(spread)}", style = MaterialTheme.typography.titleSmall)
-            Small(if (last.fr1 != null) "${last.fr1} / ${last.fr2} / ${last.fr3} (${Ui.frictionSum(last.frSum)}) · HDS 200–700" else "HDS 200–700")
-            if (gaVals.size >= 2) Sparkline(gaVals, 200.0, 700.0, mint)
-            if (spread != null) CorridorRow(Ui.frictionSpread(spread), "$spread / 90", spread.toDouble(), 0.0, 90.0, "TCM limit ≤ 90", warnHigh = 80.0)
+    val input=rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        if (uri!=null) scope.launch {
+            busy=true
+            try {
+                restored=withContext(Dispatchers.IO) { readDiaryBackup(checkNotNull(ctx.contentResolver.openInputStream(uri))) }
+            } catch (e: Exception) { banner=error }
+            finally { busy=false }
         }
     }
-
-    // 3. Shift durations 24D5 with gear-pair selector and cold marker
-    val shiftEntries = list.filter { it.shiftFor(shiftPair) != null }
-    val anyShifts = list.any { e -> (0..4).any { e.shiftFor(it) != null } }
-    if (anyShifts) {
-        Sheet {
-            val latest = shiftEntries.lastOrNull()
-            val vals = shiftEntries.map { it.shiftFor(shiftPair)!! }
-            val coldFlags = shiftEntries.map { it.shiftCold }
-            CardHeader(Ui.trendShiftTimes, (latest?.shiftFor(shiftPair) ?: 0.0) <= 1.15)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                shiftPairs.forEachIndexed { idx, label ->
-                    val has = list.any { it.shiftFor(idx) != null }
-                    FilterChip(selected = shiftPair == idx, onClick = { onShiftPair(idx) }, enabled = has, label = { Text(label) })
+    restored?.let { incoming ->
+        AlertDialog(onDismissRequest={restored=null},title={Text(diaryText("Добавить в $car?","Merge into $car?"))},
+            text={Text(Ui.healthEntriesCount(incoming.entries.size)+" · "+diaryText("отметок: ","notes: ")+incoming.marks.size)},
+            confirmButton={TextButton(onClick={
+                restored=null
+                val selected=car
+                runJob {
+                    val n=DiaryStore.merge(ctx,selected,incoming)
+                    diaryText("Добавлено поездок: $n","Trips added: $n")
                 }
-            }
-            if (vals.isNotEmpty()) {
-                val suffix = if (latest?.shiftCold == true) " · ${Ui.coldTag}" else ""
-                Text("${shiftPairs[shiftPair]}  ${fmtNum(vals.last())} s$suffix", style = MaterialTheme.typography.titleSmall)
-                if (vals.size > 1) Small(Ui.deltaFromFirst(fmtSigned(vals.last() - vals.first(), 2, "s")))
-                if (vals.size >= 2) Sparkline(vals, 0.4, 1.2, blue, hollowFlags = coldFlags)
-                if (coldFlags.any { it }) Small(Ui.coldShiftLegend)
-            } else Small("—")
-        }
+            }) {Text(diaryText("Добавить","Merge"))}},
+            dismissButton={TextButton(onClick={restored=null}) {Text(Ui.cancel)}})
     }
-
-    // 4. TCM Power (VBAMT vs FI_VB)
-    val vbList = list.filter { it.minVbAmt != null }
-    if (vbList.isNotEmpty()) {
-        val vbs = vbList.map { it.minVbAmt!! }
-        val worst = vbs.min()
-        val d13 = list.sumOf { it.vbDips13 }
-        val d12 = list.sumOf { it.vbDips12 }
-        val minFi = list.mapNotNull { it.minFiVb }.minOrNull()
-        TrendCard(
-            title = Ui.trendTcmPower,
-            headline = Ui.vbDipsSummary(fmtNum(worst), d13, d12),
-            subtitle = Ui.tcmVsEngineVb(fmtNum(minFi, 1)),
-            statusOk = worst >= 12.0 && d12 == 0,
-            values = vbs,
-            refLow = 12.0,
-            refHigh = 15.0,
-            lineColor = accent
-        )
-    }
-
-    // 5. Clutch thermal peaks (BarChart per trip)
-    val heatList = list.mapNotNull { it.maxClTmp }
-    if (heatList.isNotEmpty()) {
-        val peak = heatList.max()
-        val ge200 = heatList.count { it >= 200.0 }
-        val ge240 = heatList.count { it >= 240.0 }
-        Sheet {
-            CardHeader(Ui.trendClutchHeat, peak < 240.0)
-            Text("${fmtNum(peak, 0)} °C max  ·  ${fmtNum(heatList.last(), 0)} °C", style = MaterialTheme.typography.titleSmall)
-            Small(Ui.hotTripsCount(ge200, ge240))
-            BarChart(heatList, maxRef = maxOf(260.0, peak + 20.0), warnAt = 240.0, normalColor = blue, warnColor = accent)
+    when(dialog) {
+        "service" -> ServiceDialog({dialog=""}) { mark ->
+            dialog=""
+            val selected=car
+            runJob { DiaryStore.mark(ctx,selected,mark); diaryText("Отметка сохранена","Note saved") }
         }
-    }
-
-    // 6. Gearbox mechanics (24D1)
-    val firstMech = list.firstOrNull { it.neutralWidth != null }
-    val mech = list.lastOrNull { it.neutralWidth != null || it.forkOddMin != null }
-    if (mech != null) {
-        Sheet {
-            Text(Ui.trendMechanics, style = MaterialTheme.typography.titleMedium)
-            mech.neutralWidth?.let { w ->
-                val d = firstMech?.neutralWidth?.let { w - it }?.takeIf { kotlin.math.abs(it) >= 0.05 }
-                val note = "P0909: 15.5–21.0" + (d?.let { " · ${Ui.deltaFromFirst(fmtSigned(it, 2, Ui.mm))}" } ?: "")
-                CorridorRow(Ui.neutralWidthLabel, "${fmtNum(w)} ${Ui.mm}", w, 15.5, 21.0, note)
-            }
-            if (mech.forkOddMin != null && mech.forkOddMax != null) {
-                val mid = (mech.forkOddMin + mech.forkOddMax) / 2.0
-                CorridorRow(Ui.forksOddLabel, "${fmtNum(mech.forkOddMin)}..${fmtNum(mech.forkOddMax)} ${Ui.mm}",
-                    mid, 7.5, 11.5, "P19FD: +7.5..+11.5")
-            }
-            if (mech.forkEvenMin != null && mech.forkEvenMax != null) {
-                val mid = (mech.forkEvenMin + mech.forkEvenMax) / 2.0
-                CorridorRow(Ui.forksEvenLabel, "${fmtNum(mech.forkEvenMin)}..${fmtNum(mech.forkEvenMax)} ${Ui.mm}",
-                    mid, -11.5, -7.5, "P19FD: −11.5..−7.5")
-            }
+        "vehicle" -> VehicleDialog(cars,car,{dialog=""}) { next ->
+            dialog=""
+            if (next!=SIM_CAR) ctx.getSharedPreferences("display",Context.MODE_PRIVATE).edit { putString("diaryVehicle",next) }
+            car=next; book=null; stack=emptyList(); tab=-1; banner=""; period=0
         }
-    }
-}
-
-@Composable private fun EngineTab(list: List<HealthEntry>) {
-    // 1. Dedicated Misfires card (BarChart of +delta per trip + cylinder tally)
-    val mfEntries = list.filter { it.misfireMax != null }
-    if (mfEntries.isNotEmpty()) {
-        val last = mfEntries.last()
-        val deltas = mfEntries.map { it.misfireDelta.toDouble() }
-        val cylTrips = IntArray(4)
-        for (e in mfEntries) {
-            val fromMask = decodeMisfireCylinders(e.misfireMask).toSet()
-            for (c in 1..4) {
-                if (c in fromMask || e.cylCount(c) > 0) cylTrips[c - 1]++
-            }
+        "pins" -> PinDialog(metrics,pins,{dialog=""}) { keys ->
+            prefs.edit { putString(pinKey,keys.joinToString(",")) }
+            version++; dialog=""
         }
-        val cyls = decodeMisfireCylinders(last.misfireMask).joinToString(",")
-        val anyCold = mfEntries.any { it.misfireCold }
-        Sheet {
-            CardHeader(Ui.trendMisfires, last.misfireDelta <= 5)
-            Text(Ui.misfireTripSummary(last.misfireMax!!, last.misfireDelta, cyls), style = MaterialTheme.typography.titleSmall)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                (1..4).forEach { c ->
-                    val hits = cylTrips[c - 1]
-                    val hi = hits > 0 && hits == cylTrips.max()
-                    Surface(color = if (hi) warnContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f)) {
-                        Column(Modifier.padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("#$c", style = MaterialTheme.typography.labelSmall, color = if (hi) warnAmber else muted)
-                            Text("$hits", style = MaterialTheme.typography.titleSmall,
-                                color = if (hi) warnAmber else ink, fontWeight = FontWeight.Bold)
-                        }
+        "scan" -> AlertDialog(onDismissRequest={dialog=""},title={Text(Ui.scanSavedTrips)},
+            text={Text(diaryText("Добавить незакреплённые записи FK2 в «$car»? Проверь, что они относятся к этой машине.",
+                "Add unassigned FK2 trips to $car? Check that the files belong to this vehicle."))},
+            confirmButton={TextButton(onClick={dialog="";scan()}) {Text(Ui.scanSavedTrips)}},
+            dismissButton={TextButton(onClick={dialog=""}) {Text(Ui.cancel)}})
+    }
+    val selectedMetric=diaryMetrics[screen]
+    val top=when {
+        selectedMetric!=null -> selectedMetric.title
+        screen=="catalog" -> diaryText("Все показатели","All metrics")
+        screen=="service" -> diaryText("Обслуживание","Service")
+        screen.startsWith("trip:") -> diaryText("Поездка","Trip")
+        else -> Ui.healthJournal
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            IconButton(onClick=::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack,Ui.back) }
+            Box(Modifier.weight(1f)) { Heading(top) }
+            Box {
+                IconButton(onClick={menu=true},enabled=!busy) { Icon(Icons.Default.MoreVert,Ui.settings) }
+                DropdownMenu(menu,{menu=false}) {
+                    @Composable fun option(t: String,enabled: Boolean=true,click: ()->Unit) {
+                        DropdownMenuItem({Text(t)},onClick={menu=false; click()},enabled=enabled)
                     }
+                    option(diaryText("Автомобиль · ","Vehicle · ")+car,!active) { dialog="vehicle" }
+                    option(diaryText("Карточки сводки","Summary cards"),currentTab!=2) {dialog="pins"}
+                    option(diaryText("Обслуживание","Service"),screen!="service") {open("service")}
+                    val notify=prefs.getBoolean("notify",false)
+                    option(diaryText("После поездки · ","Trip alerts · ")+if(notify) diaryText("вкл.","on") else diaryText("выкл.","off")) {
+                        prefs.edit { putBoolean("notify",!notify) }
+                        if (!notify && !ctx.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+                            banner=diaryText("Разреши уведомления H-Shift в настройках Android.","Allow H-Shift notifications in Android settings.")
+                    }
+                    option(Ui.scanSavedTrips,!active && car!=SIM_CAR) {dialog="scan"}
+                    option(Ui.exportJournalCsv,all.isNotEmpty()) {exportMode="csv";output.launch("H-Shift-health.csv")}
+                    option(diaryText("Отчёт для сервиса","Service report"),rows.isNotEmpty() && currentTab!=2) {
+                        exportMode="report";output.launch("H-Shift-report.txt")
+                    }
+                    option(diaryText("Резервная копия","Back up diary"),book!=null) {
+                        exportMode="backup";output.launch("H-Shift.diary")
+                    }
+                    option(diaryText("Восстановить из копии","Restore backup"),!active) {input.launch(arrayOf("*/*"))}
                 }
             }
-            if (anyCold) Small(Ui.coldMisfireNote)
-            BarChart(deltas, maxRef = maxOf(10.0, (deltas.maxOrNull() ?: 0.0) * 1.15), warnAt = 5.0,
-                normalColor = mint, warnColor = accent)
         }
-    }
-
-    // 2. Dedicated Oil Level card (ONLY warmed-up ACTIVE readings plotted!)
-    val activeOil = list.filter { it.oilActive && it.oilRef != null }
-    Sheet {
-        val latest = activeOil.lastOrNull()
-        val low = latest?.oilLow ?: list.lastOrNull { it.oilLow != null }?.oilLow ?: 47.0
-        val margin = latest?.let { it.oilRef!! - low }
-        CardHeader(Ui.trendOilLevel, margin == null || margin > 3.0)
-        if (latest != null) {
-            val refs = activeOil.map { it.oilRef!! }
-            Text(Ui.oilMarginSummary(fmtNum(latest.oilRef, 1), fmtNum(low, 1), fmtSigned(margin, 1)),
-                style = MaterialTheme.typography.titleSmall)
-            latest.oilIdleMedian?.let { Small(Ui.oilDipstickSummary(fmtNum(it, 1))) }
-            if (!list.last().oilActive) Small(Ui.oilNotActiveInLatest)
-            if (refs.size >= 2) Sparkline(refs, low, maxOf(low + 25.0, refs.max() + 2.0), mint, alertFloor = low)
-        } else {
-            Small(Ui.oilNotWarmedYet)
-        }
-    }
-
-    // 3. Long-term fuel trim (LTFT)
-    val ltftVals = list.mapNotNull { it.ltftMedian }
-    if (ltftVals.isNotEmpty()) {
-        val last = ltftVals.last()
-        TrendCard(
-            title = Ui.trendFuelTrim,
-            headline = fmtSigned(last, 1, "%"),
-            subtitle = Ui.ltftRangeNote,
-            statusOk = kotlin.math.abs(last) <= 10.0,
-            values = ltftVals,
-            refLow = -10.0,
-            refHigh = 10.0,
-            lineColor = blue
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable private fun TripsTab(
-    list: List<HealthEntry>, scanning: Boolean, expandedId: String?,
-    onExpand: (String) -> Unit, onScan: () -> Unit, onExport: () -> Unit
-) {
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(enabled = !scanning, onClick = onScan) {
-            if (scanning) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            else Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(Ui.scanSavedTrips)
-        }
-        OutlinedButton(onClick = onExport) { Text(Ui.exportJournalCsv) }
-    }
-    Small(Ui.healthEntriesCount(list.size))
-    Surface(shape = MaterialTheme.shapes.large, color = sheet) {
-        Column {
-            list.asReversed().forEachIndexed { idx, e ->
-                if (idx > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                val expanded = expandedId == e.id
-                Column(Modifier.fillMaxWidth().clickable { onExpand(e.id) }
-                    .padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (busy || book==null && banner.isBlank()) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (banner.isNotBlank()) DiaryRow(banner,go={banner="";refresh++})
+        val states=rememberSaveableStateHolder()
+        states.SaveableStateProvider("$car/$screen") {
+            when {
+                screen.startsWith("trip:") -> all.find { it.id==screen.removePrefix("trip:") }?.let { trip ->
+                    DiaryTrip(trip,all,active,replay)
+                }
+                screen=="service" -> ServiceHistory(marks,all) {dialog="service"}
+                selectedMetric!=null -> {
+                    val m=selectedMetric
+                    DiaryDetail(m,rows,marks,trends[m.key] ?: Trend(emptyList()),threshold(m),{ step ->
+                        prefs.edit { putString("step.$car.${m.key}",step.toString()) }
+                        version++
+                    }) { open("trip:"+it.id) }
+                }
+                screen=="catalog" -> DiaryCatalog(metrics,rows,trends,::open)
+                book!=null -> {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("${entryDateFmt.format(Instant.ofEpochMilli(e.timeMs))}  ·  ${replayClock(e.durationSec * 1000L)}",
-                                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                            Small(listOfNotNull(
-                                e.tpLong?.let { "TP ${fmtNum(it)}" },
-                                e.frGa?.let { "GA $it" },
-                                e.maxClTmp?.let { "CL ${fmtNum(it, 0)}°" },
-                                e.minVbAmt?.let { "VB ${fmtNum(it)}V" },
-                                e.misfireDelta.takeIf { it > 0 }?.let { "MF +$it" }
-                            ).joinToString(" · "))
+                            Small(car+" · "+Ui.healthEntriesCount(rows.size))
+                            rows.lastOrNull()?.let { Small(diaryText("До ","Through ")+diaryDate(it.timeMs).take(8)) }
                         }
-                        Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = muted)
+                        Box {
+                            TextButton(onClick={choosePeriod=true}) {
+                                Text(periods[period])
+                                Icon(Icons.Default.ArrowDropDown,null)
+                            }
+                            DropdownMenu(choosePeriod,{choosePeriod=false}) {
+                                periods.forEachIndexed { i,t ->
+                                    DropdownMenuItem({Text(t)},onClick={period=i;choosePeriod=false})
+                                }
+                            }
+                        }
                     }
-                    if (expanded) {
-                        Spacer(Modifier.height(8.dp))
-                        val details = buildList {
-                            if (e.tpLong != null) add("TP: ${fmtNum(e.tpLong)} / ${fmtNum(e.tpMedium)} / ${fmtNum(e.tpShort)} ${Ui.mm}")
-                            if (e.fr1 != null) add("FRCOEF: ${e.fr1}/${e.fr2}/${e.fr3} (Σ${e.frSum}, Δ${e.frSpread}) · GA ${e.frGa ?: "—"}")
-                            val sList = shiftPairs.mapIndexedNotNull { i, k -> e.shiftFor(i)?.let { "$k ${fmtNum(it)}s" } }
-                            if (sList.isNotEmpty()) add("24D5${if (e.shiftCold) " (${Ui.coldTag})" else ""}: ${sList.joinToString(" · ")}")
-                            e.neutralWidth?.let { add("${Ui.neutralWidthLabel}: ${fmtNum(it)} ${Ui.mm}") }
-                            e.minVbAmt?.let { add("VBAMT: ${Ui.vbDipsSummary(fmtNum(it), e.vbDips13, e.vbDips12)} · FI_VB ${fmtNum(e.minFiVb, 1)}V") }
-                            if (e.maxClTmp != null) add("CLTMP max ${fmtNum(e.maxClTmp, 0)}° · CLM ${fmtNum(e.maxClmTmp, 0)}° · PCB ${fmtNum(e.maxPcbTmp, 0)}°")
-                            if (e.misfireMax != null) {
-                                val c = decodeMisfireCylinders(e.misfireMask).joinToString(",")
-                                add("${Ui.misfiresPrefix}: ${Ui.misfireTripSummary(e.misfireMax, e.misfireDelta, c)}")
+                    DiaryTabs(currentTab) { tab=it }
+                    Spacer(Modifier.height(8.dp))
+                    if (all.isEmpty()) {
+                        Sheet {
+                            Text(Ui.noHealthEntries,style=MaterialTheme.typography.titleMedium)
+                            Small(Ui.noHealthEntriesHint)
+                            if (cars.size>1) Button(onClick={dialog="vehicle"},enabled=!active) {
+                                Text(diaryText("Выбрать автомобиль","Choose vehicle"))
                             }
-                            if (e.oilActive && e.oilRef != null) {
-                                val low = e.oilLow ?: 47.0
-                                add("${Ui.oilPrefix} (ACTIVE): ${Ui.oilMarginSummary(fmtNum(e.oilRef, 1), fmtNum(low, 1), fmtSigned(e.oilRef - low, 1))}")
-                            } else if (e.minOilLevel != null) {
-                                add("${Ui.oilPrefix}: ${Ui.oilNotActiveInLatest}")
-                            }
-                            e.ltftMedian?.let { add("LTFT: ${fmtSigned(it, 1, "%")}") }
-                            if (e.maxEct != null) add("ECT max ${fmtNum(e.maxEct, 0)}° · ${Ui.oilPrefix} max ${fmtNum(e.maxOilTmp, 0)}° · DTC ${e.dtcCount ?: "—"}")
+                            OutlinedButton(onClick={dialog="scan"},enabled=!active && !busy && car!=SIM_CAR) { Text(Ui.scanSavedTrips) }
                         }
-                        details.forEach { Small(it) }
+                    } else if (currentTab==2) {
+                        LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=18.dp)) {
+                            item { FilledTonalButton(onClick={open("service")},modifier=Modifier.fillMaxWidth()) {
+                                Text(diaryText("До и после обслуживания","Before and after service"))
+                            } }
+                            if (rows.isEmpty()) item { Small(diaryText("Нет поездок за этот период","No trips in this period")) }
+                            items(rows.asReversed(),key={it.id}) { e ->
+                                Surface(color=sheet,shape=MaterialTheme.shapes.medium) {
+                                    Box(Modifier.padding(horizontal=14.dp)) {
+                                        DiaryRow(e.tripTitle(),tripSummary(e)) {open("trip:"+e.id)}
+                                    }
+                                }
+                            }
+                        }
+                    } else key(currentTab,period) {
+                        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=20.dp),
+                            verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                            if(rows.isEmpty() || rows.none { e -> metrics.any { it.value(e)!=null } }) {
+                                Sheet { Small(if(rows.isEmpty()) diaryText("Нет поездок за этот период","No trips in this period")
+                                    else if (engine) diaryText("Выбери «Гибрид · Чекап» или «Только двигатель».","Choose Hybrid or Engine only.")
+                                    else diaryText("Коробка не опрашивалась. Выбери «Гибрид · Чекап» или «Только i-SHIFT».","No gearbox readings. Choose Hybrid or i-SHIFT only.")) }
+                            }
+                            TileGrid(pins,rows,trends,::open)
+                            Text(diaryText("Изменения","Changes"),style=MaterialTheme.typography.titleSmall,color=muted)
+                            Changes(rows,metrics,trends,::open)
+                            Sheet {
+                                DiaryRow(diaryText("Все показатели","All metrics"),if(engine) "R18A2" else "i-SHIFT") {open("catalog")}
+                                HorizontalDivider()
+                                DiaryRow(diaryText("До и после обслуживания","Before and after service"),marks.firstOrNull()?.title().orEmpty()) {open("service")}
+                            }
+                            TextButton(onClick={dialog="pins"}) {Text(diaryText("Выбрать карточки","Choose cards"))}
+                        }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable private fun CardHeader(title: String, ok: Boolean) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        M3Pill(if (ok) Ui.statusNormal else Ui.statusCheck,
-            if (ok) mintContainer else warnContainer,
-            if (ok) mint else warnAmber)
-    }
-}
-
-@Composable private fun TrendCard(
-    title: String, headline: String, subtitle: String, statusOk: Boolean,
-    values: List<Double>, refLow: Double, refHigh: Double, lineColor: Color,
-    extraNote: String? = null
-) {
-    Sheet {
-        CardHeader(title, statusOk)
-        Text(headline, style = MaterialTheme.typography.titleSmall, color = ink)
-        Small(subtitle)
-        if (extraNote != null) Small(extraNote)
-        if (values.size >= 2) Sparkline(values, refLow, refHigh, lineColor)
-    }
-}
-
-@Composable private fun Sparkline(
-    values: List<Double>, refLow: Double, refHigh: Double, lineColor: Color,
-    hollowFlags: List<Boolean> = emptyList(), alertFloor: Double? = null
-) {
-    val bandColor = mint.copy(alpha = 0.12f)
-    val gridColor = muted.copy(alpha = 0.25f)
-    val bgColor = sheet
-    val floorColor = accent
-    Canvas(Modifier.fillMaxWidth().height(58.dp).padding(vertical = 4.dp)) {
-        val lo = minOf(values.min(), refLow)
-        val hi = maxOf(values.max(), refHigh)
-        val span = (hi - lo).takeIf { it > 0.001 } ?: 1.0
-        fun y(v: Double) = size.height * (1f - ((v - lo) / span).toFloat()).coerceIn(0f, 1f)
-
-        val topY = y(refHigh)
-        val botY = y(refLow)
-        drawRect(bandColor, topLeft = Offset(0f, topY), size = Size(size.width, (botY - topY).coerceAtLeast(1f)))
-        drawLine(gridColor, Offset(0f, topY), Offset(size.width, topY), strokeWidth = 1.dp.toPx())
-        drawLine(if (alertFloor != null) floorColor else gridColor, Offset(0f, botY), Offset(size.width, botY),
-            strokeWidth = (if (alertFloor != null) 1.5f else 1f).dp.toPx())
-
-        val stepX = size.width / (values.size - 1).coerceAtLeast(1)
-        val path = Path()
-        values.forEachIndexed { i, v ->
-            val pt = Offset(i * stepX, y(v))
-            if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
-        }
-        drawPath(path, lineColor, style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        values.forEachIndexed { i, v ->
-            val center = Offset(i * stepX, y(v))
-            val hollow = hollowFlags.getOrNull(i) == true
-            if (hollow) {
-                drawCircle(bgColor, radius = 3.5.dp.toPx(), center = center)
-                drawCircle(lineColor, radius = 3.5.dp.toPx(), center = center, style = Stroke(1.8.dp.toPx()))
-            } else {
-                drawCircle(lineColor, radius = 3.dp.toPx(), center = center)
-            }
-        }
-    }
-}
-
-@Composable private fun BarChart(
-    values: List<Double>, maxRef: Double, warnAt: Double, normalColor: Color, warnColor: Color
-) {
-    val gridColor = accent.copy(alpha = 0.55f)
-    val baseColor = muted.copy(alpha = 0.25f)
-    Canvas(Modifier.fillMaxWidth().height(58.dp).padding(vertical = 4.dp)) {
-        val hi = maxOf(maxRef, values.maxOrNull() ?: 1.0, 1.0)
-        fun y(v: Double) = size.height * (1f - (v / hi).toFloat()).coerceIn(0f, 1f)
-
-        val warnY = y(warnAt)
-        drawLine(gridColor, Offset(0f, warnY), Offset(size.width, warnY), strokeWidth = 1.dp.toPx())
-        drawLine(baseColor, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
-
-        val n = values.size.coerceAtLeast(1)
-        val slot = size.width / n
-        val barW = (slot * 0.6f).coerceIn(4.dp.toPx(), 24.dp.toPx())
-        values.forEachIndexed { i, v ->
-            val top = y(v)
-            val h = (size.height - top).coerceAtLeast(2.dp.toPx())
-            val x = i * slot + (slot - barW) / 2f
-            drawRoundRect(if (v >= warnAt) warnColor else normalColor,
-                topLeft = Offset(x, size.height - h),
-                size = Size(barW, h),
-                cornerRadius = CornerRadius(3.dp.toPx()))
-        }
-    }
-}
-
-@Composable private fun CorridorRow(
-    label: String, valueText: String, value: Double, lo: Double, hi: Double,
-    refText: String, warnHigh: Double? = null
-) {
-    val ok = value in lo..hi && (warnHigh == null || value < warnHigh)
-    val frac = ((value - lo) / (hi - lo)).toFloat().coerceIn(0f, 1f)
-    val trackColor = muted.copy(alpha = 0.2f)
-    val dotColor = if (ok) mint else accent
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(valueText, style = MaterialTheme.typography.titleSmall, color = if (ok) ink else accent)
-        }
-        Canvas(Modifier.fillMaxWidth().height(10.dp)) {
-            val h = size.height
-            drawRoundRect(trackColor, size = size, cornerRadius = CornerRadius(h / 2))
-            drawCircle(dotColor, radius = h / 2, center = Offset(frac * size.width, h / 2))
-        }
-        Small("$refText · ${if (ok) Ui.withinFactoryLimits else Ui.nearOrOutsideLimits}")
     }
 }

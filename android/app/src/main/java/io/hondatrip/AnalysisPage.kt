@@ -64,6 +64,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                                        onScanFaults: ()->Unit = {},
                                        onStartFcan: (FcanChannel)->Unit = {},
                                        onExportCsv: (String)->Unit = {},
+                                       onDiaryReplay: (String,Long)->Unit = { _,_ -> },
                                        home: ()->Unit) {
     var key by rememberSaveable { mutableStateOf("") }
     BackHandler(current!=null) { select(null) }
@@ -73,6 +74,12 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
     val trained=if (states.all { it!=null }) Ui.pointsLearned(count) else Ui.contactPointsAndFriction
     val pages=rememberSaveableStateHolder()
     if (current==null) {
+        val ctx=LocalContext.current
+        val diary by produceState<DiaryHeadline?>(null,p.active) {
+            value=if (p.active) null else withContext(Dispatchers.IO) {
+                runCatching { ctx.diaryHeadline(ctx.diaryCar()) }.getOrNull()
+            }
+        }
         pages.SaveableStateProvider("overview") {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=24.dp),
                 verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -163,7 +170,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                                 M3Pill("FK2", tint, MaterialTheme.colorScheme.onSecondaryContainer)
                             }
                             Text(Ui.healthJournal,style=MaterialTheme.typography.titleSmall)
-                            Small(Ui.healthJournalSummary)
+                            Small(diary?.label ?: Ui.healthJournalSummary)
                         }
                     }
                 }
@@ -198,7 +205,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
         }
         return
     }
-    Row(verticalAlignment=Alignment.CenterVertically) {
+    if (current!=AnalysisView.HEALTH) Row(verticalAlignment=Alignment.CenterVertically) {
         IconButton(onClick={ select(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack,Ui.backToDiagnostics) }
         Heading(current.title)
     }
@@ -215,7 +222,7 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
             AnalysisView.ACTUATORS -> ActuatorsPage(p)
             AnalysisView.CAR,AnalysisView.FREEZE -> VehiclePage(p,current==AnalysisView.FREEZE,home) { select(AnalysisView.REPORTS) }
             AnalysisView.REPORTS -> HdsReportsPage()
-            AnalysisView.HEALTH -> HealthJournalPage(decoder)
+            AnalysisView.HEALTH -> HealthJournalPage(decoder,p.active,{select(null)},onDiaryReplay)
             else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=20.dp),
                 verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 if (current==AnalysisView.GUIDE) {

@@ -1,7 +1,5 @@
 package io.hondatrip
 
-import android.content.Context
-import android.util.AtomicFile
 import java.io.*
 import java.time.Instant
 import java.time.ZoneId
@@ -57,12 +55,13 @@ data class HealthEntry(
     val misfireCyl4: Int = 0,
     val minFiVb: Double? = null,
     val ltftMedian: Double? = null,
-    val shiftCold: Boolean = false
+    val shiftCold: Boolean = false,
+    val diary: DiaryData = DiaryData()
 ) {
     val frSum: Int? get() = if (fr1 != null && fr2 != null && fr3 != null) fr1 + fr2 + fr3 else null
     val frSpread: Int? get() = if (fr1 != null && fr2 != null && fr3 != null)
         maxOf(fr1, fr2, fr3) - minOf(fr1, fr2, fr3) else null
-    val hasGearboxData: Boolean get() = tpLong != null || frGa != null || maxClTmp != null || neutralWidth != null
+    val hasGearboxData: Boolean get() = tpLong != null || frGa != null || maxClTmp != null || neutralWidth != null || diary.groups.any { it.startsWith("24") }
     fun shiftFor(pair: Int): Double? = when (pair) {
         0 -> shift12; 1 -> shift23; 2 -> shift34; 3 -> shift45; 4 -> shift56; else -> null
     }
@@ -85,7 +84,10 @@ private fun medianOf(values: List<Double>): Double? {
 
 // Accumulates real FK2 health indicators from a live session or saved FK2 CSV.
 // Missing readings stay null; never treats absent DIDs as zero.
-class HealthCollector(private val id: String, private val source: String) {
+class HealthCollector(private val id: String, private val source: String, preset: String="") {
+    private val stats=DiaryStats(preset)
+    fun missed(group: String)=stats.missed(group)
+    fun recorded(name: String,timeMs: Long)=stats.recorded(name,timeMs)
     private var firstTimeMs: Long? = null
     private var lastTimeMs: Long? = null
     private var fk2Count = 0
@@ -100,7 +102,6 @@ class HealthCollector(private val id: String, private val source: String) {
     private var fr3: Int? = null
     private var frGa: Int? = null
 
-    private val shifts = arrayOfNulls<Double>(5)
 
     private var neutralWidth: Double? = null
     private var forkOddMin: Double? = null
@@ -115,11 +116,8 @@ class HealthCollector(private val id: String, private val source: String) {
     private var vbDips13 = 0
     private var vbDips12 = 0
 
-    private var misfireFirst: Int? = null
-    private var misfirePrev: Int? = null
     private var misfireMax: Int? = null
     private var misfireMask = ""
-    private var misfireCold = false
     private val misfireCyl = IntArray(4)
 
     private var oilActive = false
@@ -128,9 +126,6 @@ class HealthCollector(private val id: String, private val source: String) {
     private var oilLow: Double? = null
     private val oilIdleSamples = mutableListOf<Double>()
 
-    private var lastEct: Double? = null
-    private var lastRpm: Double? = null
-    private var lastVsp: Double? = null
     private var maxEct: Double? = null
     private var maxOilTmp: Double? = null
     private var minFiVb: Double? = null
@@ -142,17 +137,16 @@ class HealthCollector(private val id: String, private val source: String) {
     fun accept(timeMs: Long, data: Decoded) {
         if (firstTimeMs == null || timeMs < firstTimeMs!!) firstTimeMs = timeMs
         if (lastTimeMs == null || timeMs > lastTimeMs!!) lastTimeMs = timeMs
+        stats.accept(timeMs,data)
         val v = data.values
         if (data.groups.any { it.startsWith("24") || it.startsWith("26") }) fk2Count++
 
         fun dbl(key: String) = v[key]?.toDoubleOrNull()?.takeIf { it.isFinite() }
         fun num(key: String) = dbl(key)?.toInt()
 
-        dbl("FI_ECT")?.let { lastEct = it; maxEct = maxOf(maxEct ?: it, it) }
-        dbl("FI_NE")?.let { lastRpm = it }
-        dbl("FI_VSP")?.let { lastVsp = it }
+        dbl("FI_ECT")?.let { maxEct = maxOf(maxEct ?: it, it) }
         dbl("FI_VB")?.let { vb ->
-            if ((lastRpm ?: 0.0) >= 500.0) minFiVb = minOf(minFiVb ?: vb, vb)
+            if ((dbl("FI_NE") ?: 0.0) >= 500.0) minFiVb = minOf(minFiVb ?: vb, vb)
         }
         dbl("LTFT_pct")?.let { ltftSamples += it }
         dbl("FI_KLAFAVE")?.let { klafaveSamples += (it - 1.0) * 100.0 }
@@ -164,13 +158,11 @@ class HealthCollector(private val id: String, private val source: String) {
         dbl("TCM_TPMEDIUM")?.let { tpMedium = it }
         dbl("TCM_TPSHORT")?.let { tpShort = it }
 
-        num("TCM_FRCOEF1A")?.let { fr1 = it }
-        num("TCM_FRCOEF2A")?.let { fr2 = it }
-        num("TCM_FRCOEF3A")?.let { fr3 = it }
-        num("TCM_FRCOEFGA")?.let { frGa = it }
-
-        for (i in 1..5) {
-            dbl("TCM_GRSFTTM$i${i + 1}")?.takeIf { it > 0.0 }?.let { shifts[i - 1] = it }
+        if (v.keys.any { it.startsWith("TCM_FRCOEF") }) {
+            fr1 = num("TCM_FRCOEF1A")
+            fr2 = num("TCM_FRCOEF2A")
+            fr3 = num("TCM_FRCOEF3A")
+            frGa = num("TCM_FRCOEFGA")
         }
 
         dbl("TCM_SLCTNWDTH")?.let { neutralWidth = it }
@@ -198,14 +190,12 @@ class HealthCollector(private val id: String, private val source: String) {
         }
 
         num("FI_CMFIRE")?.let { cm ->
-            if (misfireFirst == null) misfireFirst = cm
-            if (misfirePrev != null && cm > misfirePrev!! && (lastEct ?: 99.0) < 40.0) {
-                misfireCold = true
-            }
-            misfirePrev = cm
             misfireMax = maxOf(misfireMax ?: cm, cm)
         }
-        v["FI_MFCYL"]?.takeIf { it.contains('1') }?.let { misfireMask = it }
+        v["FI_MFCYL"]?.takeIf { it.contains('1') }?.let { bits ->
+            val mask=bits.toIntOrNull(2) ?: return@let
+            misfireMask=(mask or (misfireMask.toIntOrNull(2) ?: 0)).toString(2).padStart(bits.length,'0')
+        }
         for (c in 1..4) {
             val a = num("FI_NMFACYL$c") ?: 0
             val b = num("FI_NMFBCYL$c") ?: 0
@@ -213,26 +203,29 @@ class HealthCollector(private val id: String, private val source: String) {
         }
 
         val condActive = v["FI_CNDOLVL"] == "ACTIVE"
-        if (condActive) oilActive = true
-        dbl("FI_LOIL")?.let { lvl ->
+        if (condActive) {
+            oilActive = true
+            oilRef = dbl("FI_LOILREF")
+            oilLow = dbl("FI_LOILLO")
+        }
+        if (condActive) dbl("FI_LOIL")?.let { lvl ->
             minOilLevel = minOf(minOilLevel ?: lvl, lvl)
-            if (condActive && (lastVsp ?: 99.0) == 0.0 && (lastRpm ?: 0.0) in 500.0..1000.0) {
+            if (stats.oilIdle()) {
                 oilIdleSamples += lvl
             }
         }
-        dbl("FI_LOILREF")?.let { oilRef = it }
-        dbl("FI_LOILLO")?.let { oilLow = it }
         dbl("FI_OILT")?.let { maxOilTmp = maxOf(maxOilTmp ?: it, it) }
         num("FI_NTRBCD")?.let { dtcCount = it }
         v["FI_MILSTAT"]?.let { mil = it != "0" && !it.equals("OFF", ignoreCase = true) }
     }
 
-    fun build(minFk2Samples: Int = 5): HealthEntry? {
+    fun build(minFk2Samples: Int = 5, partial: Boolean = false): HealthEntry? {
         val start = firstTimeMs ?: return null
         val end = lastTimeMs ?: start
         if (fk2Count < minFk2Samples) return null
         val tpDelta = if (tpLongFirst != null && tpLongLast != null) tpLongLast!! - tpLongFirst!! else null
-        val mDelta = if (misfireFirst != null && misfireMax != null) (misfireMax!! - misfireFirst!!).coerceAtLeast(0) else 0
+        val diary=stats.snapshot(partial)
+        val shifts=shiftKeys.map { diary.stats["$it.all"]?.value }
         val ltft = medianOf(ltftSamples) ?: medianOf(klafaveSamples)
         val entry = HealthEntry(
             id = id,
@@ -264,7 +257,7 @@ class HealthCollector(private val id: String, private val source: String) {
             vbDips13 = vbDips13,
             vbDips12 = vbDips12,
             misfireMax = misfireMax,
-            misfireDelta = mDelta,
+            misfireDelta = stats.delta,
             misfireMask = misfireMask,
             minOilLevel = minOilLevel,
             oilRef = oilRef,
@@ -275,14 +268,15 @@ class HealthCollector(private val id: String, private val source: String) {
             mil = mil,
             oilActive = oilActive,
             oilIdleMedian = medianOf(oilIdleSamples),
-            misfireCold = misfireCold,
+            misfireCold = stats.coldMisfire,
             misfireCyl1 = misfireCyl[0],
             misfireCyl2 = misfireCyl[1],
             misfireCyl3 = misfireCyl[2],
             misfireCyl4 = misfireCyl[3],
             minFiVb = minFiVb,
             ltftMedian = ltft,
-            shiftCold = maxPcbTmp != null && maxPcbTmp!! < 5.0
+            shiftCold = diary.events.any { it.key in shiftKeys && (it.temp ?: 5.0)<5 },
+            diary = diary
         )
         return entry.takeIf { it.hasGearboxData || it.maxEct != null }
     }
@@ -293,7 +287,7 @@ private fun DataOutputStream.writeOptDouble(v: Double?) {
     if (v != null) writeDouble(v)
 }
 
-private fun DataInputStream.readOptDouble(): Double? = if (readBoolean()) readDouble() else null
+private fun DataInputStream.readOptDouble(): Double? = if (readBoolean()) readDouble().also { require(it.isFinite()) } else null
 
 private fun DataOutputStream.writeOptInt(v: Int?) {
     writeBoolean(v != null)
@@ -303,9 +297,9 @@ private fun DataOutputStream.writeOptInt(v: Int?) {
 private fun DataInputStream.readOptInt(): Int? = if (readBoolean()) readInt() else null
 
 internal fun writeHealthJournal(output: OutputStream, entries: List<HealthEntry>) {
-    require(entries.size <= 5000)
+    require(entries.size <= 100000)
     with(DataOutputStream(output)) {
-        writeInt(2)
+        writeInt(3)
         writeInt(entries.size)
         entries.forEach { e ->
             writeUTF(e.id)
@@ -332,14 +326,15 @@ internal fun writeHealthJournal(output: OutputStream, entries: List<HealthEntry>
             writeOptDouble(e.minFiVb)
             writeOptDouble(e.ltftMedian)
             writeBoolean(e.shiftCold)
+            writeDiaryData(e.diary)
         }
     }
 }
 
 internal fun readHealthJournal(input: InputStream): List<HealthEntry> = with(DataInputStream(input)) {
     val version = readInt()
-    require(version in 1..2)
-    List(readInt().also { require(it in 0..5000) }) {
+    require(version in 1..3)
+    List(readInt().also { require(it in 0..100000) }) {
         val base = HealthEntry(
             id = readUTF(),
             timeMs = readLong(),
@@ -365,47 +360,10 @@ internal fun readHealthJournal(input: InputStream): List<HealthEntry> = with(Dat
             misfireCyl1 = readInt(), misfireCyl2 = readInt(), misfireCyl3 = readInt(), misfireCyl4 = readInt(),
             minFiVb = readOptDouble(),
             ltftMedian = readOptDouble(),
-            shiftCold = readBoolean()
+            shiftCold = readBoolean(),
+            diary = if (version>=3) readDiaryData() else DiaryData()
         ) else base
     }.also { require(read() == -1) }
-}
-
-private fun mergeHealthEntries(existing: List<HealthEntry>, incoming: List<HealthEntry>): List<HealthEntry> {
-    val byId = linkedMapOf<String, HealthEntry>()
-    for (e in existing) byId[e.id] = e
-    for (e in incoming) {
-        val duplicate = byId.values.find {
-            it.id == e.id || (kotlin.math.abs(it.timeMs - e.timeMs) <= 10_000L && kotlin.math.abs(it.durationSec - e.durationSec) <= 5)
-        }
-        if (duplicate == null) byId[e.id] = e
-    }
-    return byId.values.sortedBy { it.timeMs }
-}
-
-@Synchronized
-internal fun healthJournal(context: Context, add: List<HealthEntry> = emptyList()): List<HealthEntry> {
-    val file = AtomicFile(File(context.noBackupFilesDir, "health-journal.bin"))
-    val old = try {
-        file.openRead().buffered().use(::readHealthJournal)
-    } catch (e: FileNotFoundException) {
-        if (file.baseFile.exists()) throw e
-        emptyList()
-    }
-    if (add.isEmpty()) return old
-    val next = mergeHealthEntries(old, add)
-    if (old != next) {
-        val stream = file.startWrite()
-        try {
-            val buffer = stream.buffered()
-            writeHealthJournal(buffer, next)
-            buffer.flush()
-            file.finishWrite(stream)
-        } catch (e: Exception) {
-            file.failWrite(stream)
-            throw e
-        }
-    }
-    return next
 }
 
 internal fun parseTripHealthCsv(file: File, decoder: Decoder): HealthEntry? = runCatching {
@@ -418,8 +376,12 @@ internal fun parseTripHealthCsv(file: File, decoder: Decoder): HealthEntry? = ru
             val line = iter.next()
             if (line.isBlank()) continue
             val a = runCatching { Archive.parse(line, true) }.getOrNull() ?: continue
-            if (a.status != "OK" || a.payload.isEmpty()) continue
+            if (a.status != "OK" || a.payload.isEmpty()) {
+                collector.missed(a.request.removePrefix("22"))
+                continue
+            }
             val decoded = runCatching { decoder.decode(a.rx, a.payload) }.getOrNull() ?: continue
+            collector.recorded(file.name,a.received.toEpochMilli())
             collector.accept(a.received.toEpochMilli(), decoded)
         }
     }
@@ -441,20 +403,26 @@ internal fun exportHealthCsv(entries: List<HealthEntry>): String {
         "fork_even_min_mm,fork_even_max_mm,max_cltmp_c,max_clmtmp_c,max_pcbtmp_c,min_vbamt_v,min_fivb_v,vb_dips_13v,vb_dips_12v," +
         "misfire_max,misfire_delta,misfire_cold,misfire_cyls,misfire_c1,misfire_c2,misfire_c3,misfire_c4," +
         "oil_active,oil_idle_med_mm,min_oil_mm,oil_ref_mm,oil_low_mm,ltft_med_pct,max_ect_c,max_oilt_c,dtc_count,mil"
+    val keys=entries.flatMap { it.diary.stats.keys }.toSortedSet()
+    val extra=keys.joinToString("") { ",stat_$it,count_$it,p90_$it" }
     val rows = entries.map { e ->
+        val hasMis=diaryMetrics.getValue("mis").value(e)!=null
         val cyls = decodeMisfireCylinders(e.misfireMask).joinToString(" ")
         listOf(
             fmt.format(Instant.ofEpochMilli(e.timeMs)), e.durationSec.toString(), e.source,
             f(e.tpLong), f(e.tpMedium), f(e.tpShort), f(e.tpLongDelta),
             i(e.fr1), i(e.fr2), i(e.fr3), i(e.frSum), i(e.frSpread), i(e.frGa),
-            f(e.shift12), f(e.shift23), f(e.shift34), f(e.shift45), f(e.shift56), if (e.shiftCold) "1" else "0",
+            f(e.shift12), f(e.shift23), f(e.shift34), f(e.shift45), f(e.shift56),
+            if ((0..4).none { e.shiftFor(it)!=null }) "" else if (e.shiftCold) "1" else "0",
             f(e.neutralWidth), f(e.forkOddMin), f(e.forkOddMax), f(e.forkEvenMin), f(e.forkEvenMax),
-            f(e.maxClTmp), f(e.maxClmTmp), f(e.maxPcbTmp), f(e.minVbAmt), f(e.minFiVb), e.vbDips13.toString(), e.vbDips12.toString(),
-            i(e.misfireMax), e.misfireDelta.toString(), if (e.misfireCold) "1" else "0", cyls,
-            e.misfireCyl1.toString(), e.misfireCyl2.toString(), e.misfireCyl3.toString(), e.misfireCyl4.toString(),
+            f(e.maxClTmp), f(e.maxClmTmp), f(e.maxPcbTmp), f(e.minVbAmt), f(e.minFiVb), i(e.vbDips13.takeIf { e.minVbAmt!=null }), i(e.vbDips12.takeIf { e.minVbAmt!=null }),
+            i(e.misfireMax), i(e.misfireDelta.takeIf { hasMis }), if (!hasMis) "" else if (e.misfireCold) "1" else "0", cyls,
+            *Array(4) { n -> i(e.cylCount(n+1).takeIf { it>0 || e.misfireMax!=null }) },
             if (e.oilActive) "1" else "0", f(e.oilIdleMedian), f(e.minOilLevel), f(e.oilRef), f(e.oilLow), f(e.ltftMedian),
             f(e.maxEct), f(e.maxOilTmp), i(e.dtcCount), e.mil?.let { if (it) "1" else "0" }.orEmpty()
-        ).joinToString(",")
+        ).joinToString(",")+keys.joinToString("") { k ->
+            e.diary.stats[k]?.let { ",${it.value},${it.count},${it.p90}" } ?: ",,,"
+        }
     }
-    return (listOf(header) + rows).joinToString("\r\n") + "\r\n"
+    return (listOf(header+extra) + rows).joinToString("\r\n") + "\r\n"
 }

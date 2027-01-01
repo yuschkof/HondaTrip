@@ -101,6 +101,8 @@ class TripService : Service() {
     private var monitor = ThermalMonitor()
     private var learning=LearningMonitor()
     private var healthCollector: HealthCollector?=null
+    private var diaryVehicle=DEFAULT_CAR
+    private var lastCheckpoint=0L
     private var collectSummary: CollectSummary?=null
     private val requestedTime=AtomicLong(-1)
     private val faultRequest=java.util.concurrent.atomic.AtomicBoolean()
@@ -223,7 +225,8 @@ class TripService : Service() {
         try {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel("trip",Ui.trip,NotificationManager.IMPORTANCE_LOW))
-            if (Build.VERSION.SDK_INT>=34) startForeground(1,notification(),if (replay)
+            val simulator=BuildConfig.DEBUG && intent.getStringExtra("device")==VIRTUAL_FK2_ADDRESS
+            if (Build.VERSION.SDK_INT>=34) startForeground(1,notification(),if (replay || simulator)
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             else startForeground(1,notification())
         } catch (e: Exception) {
@@ -269,8 +272,10 @@ class TripService : Service() {
                 for (j in listOfNotNull(journal,diagnostic)) runCatching { j.finish() }
                     .onFailure { error=Ui.recordingFailedCheckFreeSpace }
                 journal=null
-                healthCollector?.build()?.let { entry ->
-                    runCatching { healthJournal(this@TripService, listOf(entry)) }
+                healthCollector?.build(partial=end==SessionEnd.FAILED)?.let { entry ->
+                    runCatching { DiaryStore.save(this@TripService,diaryVehicle,entry) }
+                        .onFailure { error=Ui.recordingFailedCheckFreeSpace }
+                        .onSuccess { if (!entry.diary.partial) runCatching { notifyDiary(diaryVehicle) } }
                 }
                 healthCollector=null
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -357,7 +362,11 @@ class TripService : Service() {
                 checking=false
                 if (benchmark) test=PollTest(now())
                 else if (!probe) {
-                    if (honda) healthCollector=HealthCollector("live-${System.currentTimeMillis()}", "live")
+                    if (honda) {
+                        diaryVehicle=if (BuildConfig.DEBUG && address==VIRTUAL_FK2_ADDRESS) SIM_CAR else diaryCar()
+                        healthCollector=HealthCollector("live-${UUID.randomUUID()}", "live",priority.name)
+                        lastCheckpoint=now()
+                    }
                     if (autoRecord) actions.add(true)
                 }
             }) {
@@ -513,12 +522,14 @@ class TripService : Service() {
         if (s.request!="0100" && s.start >= (journal?.since ?: Long.MAX_VALUE)) {
             journal?.append(s)
             if (!replay && recordingStart<0) recordingStart=s.end
+            if (s.data!=null && recordingName.isNotEmpty()) healthCollector?.recorded(recordingName,s.received.toEpochMilli())
         }
         val sampleTime = if (replay) s.received.toEpochMilli() else s.end
         lastThermalTime=sampleTime
         if (s.data==null && s.status!="OK") {
             errors++
             val key=s.request.removePrefix("22")
+            healthCollector?.missed(key)
             failures[key]=statusText(s.status)
             error="$key • ${failures[key]}"
             val bad=decoder.fields.filter { it.group==key }.map { it.key }+decoder.extraKeys(key)
@@ -530,6 +541,13 @@ class TripService : Service() {
         s.data?.let { data ->
             if (!replay && !probe && !collect && !benchmark) {
                 healthCollector?.accept(s.received.toEpochMilli(), data)
+                if (healthCollector!=null && s.end-lastCheckpoint>=120000) {
+                    lastCheckpoint=s.end
+                    healthCollector?.build(partial=true)?.let { entry ->
+                        runCatching { DiaryStore.save(this,diaryVehicle,entry) }
+                            .onFailure { error=Ui.recordingFailedCheckFreeSpace }
+                    }
+                }
             }
             if (!replay && "24D5" in data.groups) {
                 history.accept(sampleTime-sessionStart,data.values)

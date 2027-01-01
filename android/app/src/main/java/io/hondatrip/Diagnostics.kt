@@ -84,7 +84,7 @@ data class ShiftTime(val ms: Long, val from: Int, val seconds: Double) {
 
 // These registers retain the last value. A first nonzero reading is a baseline,
 // and identical consecutive durations cannot be counted separately.
-internal class ShiftHistory {
+internal class ShiftHistory(private val onChange: ((ShiftTime) -> Unit)? = null) {
     private val prior=arrayOfNulls<Double>(5)
     private val changes=ArrayDeque<ShiftTime>()
     var snapshot: List<ShiftTime> = emptyList()
@@ -97,7 +97,10 @@ internal class ShiftHistory {
             prior[i-1]=seconds
             if (previous==null || seconds<=0 || seconds==previous) continue
             if (changes.size==5000) changes.removeFirst()
-            changes.addLast(ShiftTime(ms,i,seconds))
+            val change=ShiftTime(ms,i,seconds)
+            onChange?.invoke(change)
+            if (onChange!=null) continue
+            changes.addLast(change)
             changed=true
         }
         if (changed) snapshot=changes.toList()
