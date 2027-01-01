@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
@@ -78,7 +79,10 @@ internal fun DiaryState.label()=when (this) {
 @Composable internal fun DiaryChart(m: DiaryMetric,entries: List<HealthEntry>,trend: Trend,
                                     compact: Boolean=false,service: ServiceMark?=null,selected: String?=null,
                                     select: ((HealthEntry)->Unit)?=null) {
-    val rows=if(compact) entries.takeLast(18) else entries
+    val rows=if(compact) {
+        val first=trend.points.firstOrNull()?.first?.timeMs
+        entries.takeLast(18).dropWhile { first==null || it.timeMs<first }
+    } else entries
     val points=remember(rows,m) { rows.map { m.value(it) } }
     val values=points.filterNotNull()
     if(values.isEmpty()) {
@@ -120,8 +124,14 @@ internal fun DiaryState.label()=when (this) {
         }
     }
     Row(verticalAlignment=Alignment.CenterVertically) {
-        if(!compact) Column(Modifier.height(136.dp).padding(end=6.dp),verticalArrangement=Arrangement.SpaceBetween) {
-            listOf(high,(high+low)/2,low).forEach { Text(numberText(it,m.digits),style=MaterialTheme.typography.labelSmall,color=muted) }
+        if(!compact) Box(Modifier.height(136.dp).padding(end=6.dp)) {
+            val fraction=((high-mid)/(high-low)).toFloat()
+            val gap=0.16f*LocalDensity.current.fontScale
+            Text(numberText(high,m.digits),Modifier.align(Alignment.TopEnd),style=MaterialTheme.typography.labelSmall,color=muted)
+            if(trend.base!=null && fraction in gap..(1f-gap))
+                Text(numberText(mid,m.digits),Modifier.align(Alignment.CenterEnd).offset(y=124.dp*(fraction-.5f)),
+                    style=MaterialTheme.typography.labelSmall,color=blue)
+            Text(numberText(low,m.digits),Modifier.align(Alignment.BottomEnd),style=MaterialTheme.typography.labelSmall,color=muted)
         }
         Canvas(Modifier.weight(1f).height(if(compact) 27.dp else 136.dp)
             .semantics { contentDescription=m.title+" · "+m.format(values.first())+" → "+m.format(values.last()) }.then(touch)) {
@@ -201,7 +211,7 @@ internal fun DiaryState.label()=when (this) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class,ExperimentalLayoutApi::class,androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable internal fun HealthJournalPage(decoder: Decoder,active: Boolean,close: ()->Unit,replay: (String,Long)->Unit,detail:(Boolean)->Unit) {
     val ctx=LocalContext.current
     val prefs=remember { ctx.getSharedPreferences("diary",Context.MODE_PRIVATE) }
@@ -277,31 +287,47 @@ internal fun DiaryState.label()=when (this) {
     val engine=currentTab==1
     val metrics=if(engine) engineMetrics else gearboxMetrics
     val pinKey="pins.$car.$engine"
-    val pins=remember(pinKey,version,all) {
-        val pinned=prefs.getString(pinKey,null)?.split(",").orEmpty().mapNotNull { diaryMetrics[it] }.filter { it.engine==engine }
-        if(pinned.size==6) pinned else defaultTiles[if(engine) 1 else 0].map { k ->
-            val key=when {
-                k=="shift23" && all.none { it.diary.stats.containsKey(k) } -> "shift23.all"
-                k=="maf.670" && all.lastOrNull()?.diary?.stats?.let { it[k]==null && it["maf.710"]!=null }==true -> "maf.710"
-                else -> k
-            }
-            diaryMetrics.getValue(key)
+    val byNode=remember(car,version,all) {
+        listOf(false,true).map { node ->
+            resolvedPins(node,prefs.getString("pins.$car.$node",null)?.split(",").orEmpty(),all)
         }
     }
-    val rows=remember(all,period,marks,currentTab) {
+    val pins=byNode[if(engine) 1 else 0]
+    val serviceRoute=stack.lastOrNull { it.startsWith("history:") }
+    val serviceId=serviceRoute?.substringAfter(':')?.substringBeforeLast(':')
+    val serviceMetric=serviceRoute?.let { diaryMetrics[it.substringAfterLast(':')] }
+    val serviceFocus=marks.find { it.id==serviceId }
+    val selectedMetric=diaryMetrics[if(screen.startsWith("history:")) screen.substringAfterLast(':') else screen]
+    val filterTab=if(selectedMetric!=null) (if(selectedMetric.engine) 1 else 0) else currentTab
+    val rows=remember(all,period,marks,filterTab,serviceFocus,serviceMetric) {
+        if(serviceFocus!=null && serviceMetric!=null) {
+            val next=marks.filter { it.time>serviceFocus.time && it.applies(serviceMetric) }.minOfOrNull { it.time }
+            return@remember if(next==null) all else all.filter { it.timeMs<next }
+        }
+        if(period==0) return@remember all.lastMonth()
         val end=all.lastOrNull()?.let { dayOf(it.timeMs) }
-        val cutoff=listOf(30,90,365).getOrNull(period)?.let { end?.minusDays(it-1L) }
-        val mark=marks.firstOrNull { mark -> currentTab>=2 || metrics.any(mark::applies) }?.nextDay()
+        val cutoff=when(period) { 1 -> end?.minusDays(89); 2 -> end?.minusDays(364); else -> null }
+        val mark=if(period==4) afterServiceStart(marks,filterTab) else 0L
         all.filter { e -> when {
             cutoff!=null -> !dayOf(e.timeMs).isBefore(cutoff)
-            period==4 -> mark!=null && e.timeMs>=mark
+            period==4 -> e.timeMs>=mark
             period==5 && end!=null -> dayOf(e.timeMs).monthValue%12/3==end.monthValue%12/3
             else -> true
         } }
     }
     fun threshold(m: DiaryMetric)=prefs.getString("step.$car.${m.key}",null)?.toDoubleOrNull() ?: m.minChange
-    val trends=remember(all,rows,marks,version,car,period) {
-        diaryMetrics.values.associate { m -> m.key to m.trend(rows,marks.firstOrNull { it.applies(m) }?.nextDay() ?: 0,threshold(m),if(period==5) rows else all) }
+    val nodes=remember(period,rows,filterTab,marks,serviceFocus) {
+        if(period==4 && filterTab==3 && serviceFocus==null) listOf(0,1).map { tab ->
+            val start=afterServiceStart(marks,tab)
+            rows.filter { it.timeMs>=start }
+        } else null
+    }
+    val trends=remember(all,rows,marks,version,car,period,nodes,serviceFocus) {
+        diaryMetrics.values.associate { m ->
+            val subset=nodes?.get(if(m.engine) 1 else 0) ?: rows
+            val mark=serviceFocus?.takeIf { it.applies(m) } ?: marks.firstOrNull { it.applies(m) }
+            m.key to m.trend(subset,mark?.nextDay() ?: 0,threshold(m),if(period==5 || serviceFocus!=null) rows else all)
+        }
     }
     val alerts=remember(rows,trends) { changesFor(rows,trends) }
     var exportMode by rememberSaveable { mutableStateOf("") }
@@ -375,7 +401,6 @@ internal fun DiaryState.label()=when (this) {
             confirmButton={TextButton(onClick={dialog="";scan()}) {Text(Ui.scanSavedTrips)}},
             dismissButton={TextButton(onClick={dialog=""}) {Text(Ui.cancel)}})
     }
-    val selectedMetric=diaryMetrics[screen]
     val narrow=androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp<390 || LocalDensity.current.fontScale>1.1f
     val top=when {
         selectedMetric!=null -> selectedMetric.title
@@ -385,7 +410,7 @@ internal fun DiaryState.label()=when (this) {
         screen.startsWith("trip:") -> diaryText("Поездка","Trip")
         else -> if(narrow) diaryText("Дневник","Diary") else Ui.healthJournal
     }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().semantics { testTagsAsResourceId=true }) {
         Row(Modifier.fillMaxWidth().heightIn(min=62.dp),verticalAlignment=Alignment.CenterVertically) {
             IconButton(onClick=::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack,Ui.back) }
             Column(Modifier.weight(1f)) {
@@ -398,7 +423,7 @@ internal fun DiaryState.label()=when (this) {
             Box {
                 IconButton(onClick={menu=true},enabled=!busy) { Icon(Icons.Default.MoreVert,Ui.settings) }
                 if(menu) ModalBottomSheet(onDismissRequest={menu=false},containerColor=sheet) {
-                    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal=12.dp)) {
+                    Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal=12.dp)) {
                         @Composable fun option(t: String,enabled: Boolean=true,click: ()->Unit) {
                             DropdownMenuItem({Text(t)},onClick={menu=false; click()},enabled=enabled)
                         }
@@ -441,18 +466,19 @@ internal fun DiaryState.label()=when (this) {
                 screen.startsWith("compare") -> (rows.find { it.id==screen.substringAfter(':',"") } ?: rows.lastOrNull())?.let {
                     DiaryTrip(it,rows,active,replay,true)
                 }
-                screen=="service" -> ServiceHistory(marks,all,{editing=it;dialog="service"},{editing=it;dialog="remove"}) {open("add")}
+                screen=="service" -> ServiceHistory(marks,all,{editing=it;dialog="service"},{editing=it;dialog="remove"},
+                    { mark,m -> open("history:${mark.id}:${m.key}") }) {open("add")}
                 selectedMetric!=null -> {
                     val m=selectedMetric
-                    DiaryDetail(m,rows,marks,trends.getValue(m.key),threshold(m),if(period==5) rows else all,{open("compare:"+it.id)},{ step ->
+                    DiaryDetail(m,rows,serviceFocus?.let { listOf(it) } ?: marks,trends.getValue(m.key),threshold(m),
+                        if(period==5 || serviceFocus!=null) rows else all,{open("compare:"+it.id)},{ step ->
                         prefs.edit { putString("step.$car.${m.key}",step.toString()) }
                         version++
                     }) { open("trip:"+it.id) }
                 }
                 screen=="catalog" -> DiaryCatalog(diaryMetrics.values.toList(),rows,trends,::open)
                 book!=null -> {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,
-                        horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         Box {
                             TextButton(onClick={choosePeriod=true}) {
                                 Text(periods[period])
@@ -481,8 +507,8 @@ internal fun DiaryState.label()=when (this) {
                             OutlinedButton(onClick={dialog="scan"},enabled=!active && !busy && car!=SIM_CAR) { Text(Ui.scanSavedTrips) }
                         }
                     } else if (currentTab==3) {
-                        val overviewPins=defaultTiles.flatMap { it.take(3) }.map(diaryMetrics::getValue)
-                        DiaryOverview(rows,trends,alerts,marks,overviewPins,periods[period],{tab=it},::open)
+                        val overviewPins=byNode.flatMap { it.take(3) }
+                        DiaryOverview(rows,trends,alerts,marks,overviewPins,periods[period],{tab=it},::open,nodes,all)
                     } else if (currentTab==2) {
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=18.dp)) {
                             item { FilledTonalButton(onClick={open("service")},modifier=Modifier.fillMaxWidth()) {
@@ -515,7 +541,7 @@ internal fun DiaryState.label()=when (this) {
                                     }
                                 }
                             }
-                            TileGrid(pins,rows,trends,::open)
+                            TileGrid(pins,rows,trends,open=::open)
                             if(issues.isEmpty() && rows.isNotEmpty()) {
                                 val n=metrics.count { m -> trends.getValue(m.key).let { it.state==DiaryState.USUAL && it.lastId==rows.last().id } }
                                 if(n>0) Small(diaryText("В личном диапазоне · $n показателей","Within personal range · $n metrics"))

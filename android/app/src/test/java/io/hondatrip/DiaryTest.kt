@@ -167,6 +167,52 @@ class DiaryTest {
         }
     }
 
+    @Test fun dailyMixtureNeedsMotionAndPedalAtHybridCadence() {
+        val decoder=Decoder(File("build/generated/tripAssets/catalog.tsv").inputStream())
+        val plan=pollPlan(hybridFastQueries+hybridSlowQueries,decoder,Priority.DAILY)
+        fun drive(hz: Double,load: Int,pedal: String,speed: Int=60): DiaryData {
+            val c=HealthCollector("test","live")
+            repeat(14*plan.size) { i ->
+                val ms=(i*1000.0/hz).toLong()
+                when(val group=plan[i%plan.size].removePrefix("22")) {
+                    "2610" -> c.sample(ms,group,"FI_NE" to "2200","FI_ECT" to "87","FI_VSP" to "$speed",
+                        "FI_TOUT" to "4","FI_CLV" to "$load")
+                    "2611" -> c.sample(ms,group,"FI_FSS" to "CLOSED","FI_KLAF" to "1.02",
+                        "FI_KLAFAVE" to "0.95","FI_LAMBDA" to "1")
+                    "2612" -> c.sample(ms,group,"FI_APP" to pedal)
+                }
+            }
+            return c.entry().diary
+        }
+        for(hz in listOf(5.0,6.2,10.0)) {
+            for((band,load) in listOf("road" to 35,"load" to 65)) {
+                val stats=drive(hz,load,"25").stats
+                for(key in listOf("st","lt","fuel","lambda"))
+                    assertTrue("$band.$key at $hz",(stats["$band.$key"]?.count ?: 0)>=5)
+                assertFalse((if(load<60) "load.fuel" else "road.fuel") in stats)
+            }
+            assertNull(drive(hz,35,"0").stats["road.fuel"])
+            assertNull(drive(hz,65,"25",0).stats["load.fuel"])
+        }
+    }
+
+    @Test fun delayedPedalMustConfirmMovementBeforeMixtureCounts() {
+        fun simulate(end: String): DiaryData {
+            val c=HealthCollector("drive","live")
+            for(t in 0L..7900L step 500L) {
+                c.sample(t,"2610","FI_NE" to "2100","FI_VSP" to "55","FI_TOUT" to "4","FI_CLV" to "30","FI_ECT" to "88")
+                if(t==0L || t==4000L) c.sample(t,"2612","FI_APP" to "20")
+            }
+            c.sample(7800,"2611","FI_FSS" to "CLOSED","FI_KLAF" to "1.0","FI_KLAFAVE" to "1.0")
+            if(end=="stop") c.sample(7900,"2610","FI_NE" to "710","FI_VSP" to "0","FI_TOUT" to "2")
+            if(end=="miss") c.missed("2612")
+            c.sample(if(end=="late") 12000 else 8000,"2612","FI_APP" to if(end=="lift") "0" else "20")
+            return c.entry().diary
+        }
+        assertEquals(1,simulate("ok").stats["road.fuel"]?.count)
+        for(end in listOf("stop","miss","lift","late")) assertNull(end,simulate(end).stats["road.fuel"])
+    }
+
     @Test fun delayedRegisterKeepsEachTransitionAndRejectsAmbiguity() {
         val c=HealthCollector("gear","live")
         c.sample(0,"24D5","TCM_GRSFTTM23" to "0.6","TCM_GRSFTTM34" to "0.7")
@@ -199,6 +245,85 @@ class DiaryTest {
         assertEquals(DiaryState.IMPROVED,m.trend(series { if(it>37) 0.6 else 0.8 }).state)
         assertEquals(DiaryState.DIFFERENT,diaryMetrics.getValue("power").trend(series { if(it>37) 14.18 else 13.94 }).state)
         assertEquals(DiaryState.USUAL,m.trend(series { if(it>20) 0.6 else 0.8 },1021L).state)
+    }
+
+    private fun shiftTrips(seconds: List<Double>)=seconds.mapIndexed { i,v ->
+        val time=1_700_000_000_000L+i*86_400_000L
+        HealthEntry("trip-$i",time,600,"live",diary=DiaryData(revision=DIARY_VERSION,
+            stats=mapOf("shift23" to DiaryStat(v,3,v)),
+            events=listOf(DiaryEvent(time,"shift23",v,temp=30.0,torque=if(i<5) 75.0 else 95.0,volts=14.0,confirmed=true))))
+    }
+
+    @Test fun repeatedUsesMedianSpikeUsesLastAndNotificationDoesNotControlBadge() {
+        val m=diaryMetrics.getValue("shift23")
+        val base=List(9) { .68 }
+        val values=base+listOf(.78,.80,.85)
+        fun status(data: List<Double>)=DiaryBook(shiftTrips(data)).headline { it.minChange }!!
+        val repeat=m.trend(shiftTrips(values))
+        assertEquals(DiaryState.REPEATED,repeat.state)
+        assertTrue(repeat.usesMedian)
+        assertEquals(.80,repeat.current!!,1e-6)
+        assertEquals(.12,repeat.delta!!,1e-6)
+        assertEquals(.85,repeat.points.last().second,1e-6)
+        val spike=m.trend(shiftTrips(base+.85))
+        assertEquals(DiaryState.SPIKE,spike.state)
+        assertFalse(spike.usesMedian)
+        assertEquals(.85,spike.current!!,1e-6)
+        assertNull(status(base+.85).notification)
+        assertNotNull(status(values).notification)
+        assertEquals(DiaryState.REPEATED,status(values+.82).state)
+        assertNull(status(values+.82).notification)
+        val recovered=status(values+.68)
+        assertNull(recovered.state)
+        assertNotNull(recovered.notification)
+        assertNull(status(values+listOf(.68,.68)).notification)
+        val check=DiaryBook(listOf(shiftTrips(listOf(.68)).single().copy(mil=true))).headline { it.minChange }!!
+        assertEquals(DiaryState.CHECK,check.state)
+        assertNull(check.notification)
+    }
+
+    @Test fun anchorContextAndHeadlineUseOriginalFiveOutsideVisibleMonth() {
+        val rows=shiftTrips(List(10){.60}+List(50){.76})
+        val m=diaryMetrics.getValue("shift23")
+        val t=m.trend(rows.lastMonth(),history=rows)
+        assertTrue(t.anchored)
+        assertEquals(rows.take(5),t.anchorRows)
+        assertTrue(shiftContext(m,t).any { "75 → 95" in it.second })
+        assertEquals(DiaryState.REPEATED,DiaryBook(rows).headline { it.minChange }!!.state)
+    }
+
+    @Test fun afterServiceIsScopedAndPinsUseTheSameFallbacks() {
+        val mark=ServiceMark(1700000000000L,"coil",null,"")
+        val marks=listOf(mark)
+        assertEquals(0L,afterServiceStart(marks,0))
+        assertEquals(0L,afterServiceStart(marks,3))
+        assertEquals(mark.nextDay(),afterServiceStart(marks,1))
+        val stat=DiaryStat(.6,1,.6)
+        val rows=listOf(HealthEntry("trip",1000L,60,"live",diary=DiaryData(
+            stats=mapOf("maf.710" to stat,"shift23.all" to stat),revision=2)))
+        assertEquals("shift23.all",resolvedPins(false,emptyList(),rows).first().key)
+        assertTrue(resolvedPins(true,emptyList(),rows).any { it.key=="maf.710" })
+        val pins=defaultTiles[0].reversed()
+        assertEquals(pins,resolvedPins(false,pins,rows).map { it.key })
+    }
+
+    @Test fun deltaUsesVisiblePrecisionWithoutRoundingTheUnderlyingTrend() {
+        val t=Trend(emptyList(),base=119.5,current=152.0)
+        assertEquals(32.5,t.delta!!,0.0)
+        assertEquals(32.0,diaryMetrics.getValue("temp").displayDelta(t)!!,0.0)
+        val shift=Trend(emptyList(),base=.675,current=.8)
+        val metric=diaryMetrics.getValue("shift23")
+        assertEquals(.12,metric.displayDelta(shift)!!,0.0)
+        assertEquals("+18%",metric.relative(shift))
+    }
+
+    @Test fun upgradeOfMultiPartSessionRequiresAllLinkedFiles() {
+        val parts=listOf(DiaryFile("FK2-a.csv",1000,20000),DiaryFile("FK2-b.csv",21000,61000))
+        val old=HealthEntry("trip",1000,60,"live",diary=DiaryData(revision=1,files=parts))
+        fun next(files: List<DiaryFile>)=old.copy(diary=DiaryData(revision=DIARY_VERSION,files=files))
+        assertFalse(canUpgrade(old,next(parts.take(1))))
+        assertFalse(canUpgrade(old,next(parts.map { it.copy(name="FK2-other.csv") })))
+        assertTrue(canUpgrade(old,next(parts)))
     }
 
     @Test fun noUpgradeFromShortFragment() {

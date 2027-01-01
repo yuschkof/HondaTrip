@@ -3,7 +3,7 @@ package io.hondatrip
 import kotlin.math.abs
 import kotlin.math.ceil
 
-internal const val DIARY_VERSION=2
+internal const val DIARY_VERSION=3
 
 data class DiaryStat(val value: Double, val count: Int, val p90: Double)
 data class DiaryEvent(
@@ -58,6 +58,15 @@ internal class DiaryStats(private val preset: String) {
     private var cruising: Long?=null
     private var gearSince=0L
     private var movingSince: Long?=null
+    private data class Mixture(val ms: Long,val band: String,val st: Double?,val lt: Double?,val lambda: Double?)
+    private var pendingMixture: Mixture?=null
+    private fun recordMixture(m: Mixture) {
+        val band=m.band
+        m.st?.let { add("$band.st",(it-1)*100) }
+        m.lt?.let { add("$band.lt",(it-1)*100) }
+        if (m.st!=null && m.lt!=null) add("$band.fuel",(m.st*m.lt-1)*100)
+        add("$band.lambda",m.lambda)
+    }
     private var prevTp: Double?=null
     private var prevDip=false
     private var prevCounter: Int?=null
@@ -119,7 +128,7 @@ internal class DiaryStats(private val preset: String) {
         intervals.remove(group)
         if (group=="2610") { cruising=null; movingSince=null; lastSpeed=null }
         if (group=="2661") { idleSince=null; lastTarget=null }
-        if (group in setOf("2610","2612","2611")) idleSince=null
+        if (group in setOf("2610","2612","2611")) { idleSince=null; pendingMixture=null }
         if (group=="2490") { previousGear=null; pending.clear() }
         if (group=="24D5") lastD5=null
     }
@@ -225,7 +234,8 @@ internal class DiaryStats(private val preset: String) {
                     }
                 }
                 "2610" -> {
-                    val rpm=n("FI_NE") ?: continue
+                    val rpm=n("FI_NE")
+                    if (rpm==null) { movingSince=null; pendingMixture=null; idleSince=null; continue }
                     val speed=n("FI_VSP")
                     val ect=n("FI_ECT")
                     if (rpm<500) {
@@ -233,6 +243,7 @@ internal class DiaryStats(private val preset: String) {
                         idleSince=null
                         cruising=null
                         movingSince=null
+                        pendingMixture=null
                         lastSpeed=null
                         continue
                     }
@@ -276,7 +287,10 @@ internal class DiaryStats(private val preset: String) {
                         }
                         if (target!=null) add("rpmError",abs(rpm-target))
                     }
-                    if (speed==null || speed<10 || (n("FI_TOUT") ?: 0.0)<=0 || dt==null) movingSince=null
+                    if (speed==null || speed<10 || (n("FI_TOUT") ?: 0.0)<=0 || dt==null) {
+                        movingSince=null
+                        pendingMixture=null
+                    }
                     else if (movingSince==null) movingSince=now
                     val cmd=n("FI_LCMD")
                     val actual=n("FI_LACT")
@@ -285,21 +299,25 @@ internal class DiaryStats(private val preset: String) {
                     add("charging",n("FI_VB"))
                 }
                 "2611" -> {
+                    pendingMixture=null
                     if (v["FI_FSS"]!="CLOSED" || (get("2610","FI_ECT") ?: 0.0)<80) continue
                     val band=when {
                         stableIdle() && get("2610","FI_VSP")==0.0 -> "idle"
-                        movingSince!=null && now-movingSince!!>=1000 && (get("2612","FI_APP") ?: 0.0)>2 &&
+                        movingSince!=null && now-movingSince!!>=1000 && (get("2612","FI_APP",window("2612")) ?: 0.0)>2 &&
                             get("2610","FI_CLV")!=null -> if (get("2610","FI_CLV")!!>=60) "load" else "road"
                         else -> continue
                     }
-                    val st=n("FI_KLAF")
-                    val lt=n("FI_KLAFAVE")
-                    if (st!=null) add("$band.st",(st-1)*100)
-                    if (lt!=null) add("$band.lt",(lt-1)*100)
-                    if (st!=null && lt!=null) add("$band.fuel",(st*lt-1)*100)
-                    add("$band.lambda",n("FI_LAMBDA"))
+                    val sample=Mixture(now,band,n("FI_KLAF"),n("FI_KLAFAVE"),n("FI_LAMBDA"))
+                    // DAILY reads 2612 just after 2611. Confirm a slow pedal sample on both sides.
+                    if (band!="idle" && fresh("2612")==null) pendingMixture=sample
+                    else recordMixture(sample)
                 }
                 "2612" -> {
+                    pendingMixture?.let { sample ->
+                        if (now-sample.ms in 0..2000 && (n("FI_APP") ?: 0.0)>2 &&
+                            movingSince!=null && (get("2610","FI_VSP") ?: 0.0)>=10) recordMixture(sample)
+                    }
+                    pendingMixture=null
                     if(v["FI_ACTLGEAR"]!="Neutral" || (n("FI_APP") ?: 100.0)>=1) idleSince=null
                     val angle=n("FI_RELTHW")
                     val goal=n("FI_THO")

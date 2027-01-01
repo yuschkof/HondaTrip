@@ -366,9 +366,11 @@ internal fun readHealthJournal(input: InputStream): List<HealthEntry> = with(Dat
     }.also { require(read() == -1) }
 }
 
-internal fun parseTripHealthCsv(file: File, decoder: Decoder): HealthEntry? = runCatching {
-    val collector = HealthCollector(file.name, "csv")
-    file.bufferedReader().useLines { lines ->
+internal fun parseTripHealthCsv(file: File, decoder: Decoder)=parseTripHealthParts(listOf(file),decoder)
+
+internal fun parseTripHealthParts(files: List<File>, decoder: Decoder): HealthEntry? = runCatching {
+    val collector = HealthCollector(files.first().name, "csv")
+    for(file in files) file.bufferedReader().useLines { lines ->
         val iter = lines.iterator()
         if (!iter.hasNext()) return@runCatching null
         iter.next()
@@ -385,7 +387,7 @@ internal fun parseTripHealthCsv(file: File, decoder: Decoder): HealthEntry? = ru
             collector.accept(a.received.toEpochMilli(), decoded)
         }
     }
-    collector.build()
+    collector.build()?.takeIf { it.diary.files.size==files.size }
 }.getOrNull()
 
 internal fun scanSavedFk2Trips(tripsDir: File, decoder: Decoder, existingIds: Set<String> = emptySet()): List<HealthEntry> =

@@ -14,6 +14,13 @@ internal data class DiaryMetric(
     val minChange: Double, val engine: Boolean, val code: String, val minSamples: Int=1
 ) {
     val title get()=diaryText(ru,en)
+    // Round endpoints only for presentation. Detection always uses the original readings.
+    fun displayed(value: Double)=java.math.BigDecimal.valueOf(value).setScale(digits,java.math.RoundingMode.HALF_UP).toDouble()
+    fun displayDelta(t: Trend): Double? {
+        val before=t.base ?: return null
+        val after=t.current ?: return null
+        return displayed(displayed(after)-displayed(before))
+    }
     fun format(value: Double?,signed: Boolean=false): String {
         if (value==null) return "—"
         val suffix=if (!english) unit else when (unit) {
@@ -236,13 +243,43 @@ internal data class Trend(
     val base: Double?=null, val current: Double?=null,
     val radius: Double?=null, val state: DiaryState=DiaryState.EMPTY,
     val initial: Double?=null, val gradual: Boolean=false, val rolling: Double?=null,
-    val earlyDrift: Boolean=false, val anchored: Boolean=false
+    val earlyDrift: Boolean=false, val anchored: Boolean=false,
+    val anchorRows: List<HealthEntry> = emptyList(), val usesMedian: Boolean=false,
+    val sinceService: Boolean=false
 ) {
     val delta get()=if (base!=null && current!=null) current-base else null
-    val percent get()=if (base!=null && base>0.0001) delta?.let { it*100/base } else null
     val lastId get()=points.lastOrNull()?.first?.id
 }
 internal fun dayOf(ms: Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
+
+internal fun List<HealthEntry>.lastMonth(): List<HealthEntry> {
+    val start=dayOf(lastOrNull()?.timeMs ?: return this).minusDays(29)
+    return takeLastWhile { !dayOf(it.timeMs).isBefore(start) }
+}
+
+internal fun afterServiceStart(marks: List<ServiceMark>,tab: Int): Long {
+    fun start(metrics: List<DiaryMetric>)=marks.firstOrNull { mark -> metrics.any(mark::applies) }?.nextDay() ?: 0L
+    return when(tab) {
+        0 -> start(gearboxMetrics)
+        1 -> start(engineMetrics)
+        2 -> marks.firstOrNull()?.nextDay() ?: 0L
+        else -> minOf(start(gearboxMetrics),start(engineMetrics))
+    }
+}
+
+internal fun resolvedPins(engine: Boolean,keys: List<String>,rows: List<HealthEntry>): List<DiaryMetric> {
+    val saved=keys.distinct().mapNotNull { diaryMetrics[it] }.filter { it.engine==engine }
+    if(saved.size==6) return saved
+    return defaultTiles[if(engine) 1 else 0].map { k ->
+        val key=when {
+            k=="shift23" && rows.none { k in it.diary.stats } -> "shift23.all"
+            k=="maf.670" && rows.lastOrNull { k in it.diary.stats || "maf.710" in it.diary.stats }
+                ?.diary?.stats?.containsKey(k)==false -> "maf.710"
+            else -> k
+        }
+        diaryMetrics.getValue(key)
+    }
+}
 
 // Distance between the centres of the first five and last three eligible trips.
 // Only a continuous stretch with measured speed can be used as the denominator.
@@ -266,7 +303,7 @@ internal fun Trend.distanceChange(rows: List<HealthEntry>): Pair<Double,Double>?
 }
 
 internal fun DiaryMetric.compatible(e: HealthEntry): Boolean {
-    if (e.diary.revision>=DIARY_VERSION) return true
+    if (e.diary.revision>=2) return true // Version 3 recovers missing samples. Existing v2 values remain valid.
     if (e.diary.revision==0) return false
     return !(key.startsWith("shift") && !key.endsWith(".all") && !key.endsWith(".cold") ||
         key.substringBefore(".") in setOf("idle","maf","map","angle","inject","advance","rpmError","angleError"))
@@ -288,19 +325,21 @@ internal fun DiaryMetric.trend(rows: List<HealthEntry>,since: Long=0,limit: Doub
     // Raw totals and maxima depend on trip length. Keep them descriptive.
     if (descriptive) return Trend(points,current=last,state=DiaryState.OBSERVED)
     if (points.size<8)
-        return Trend(points,current=last,state=DiaryState.LEARNING)
+        return Trend(points,current=last,state=DiaryState.LEARNING,sinceService=since>0)
     val old=points.dropLast(3).takeLast(30).map { it.second }
     val recent=points.takeLast(3).map { it.second }
     val base=old.middle()
     val median=recent.middle()
     val radius=maxOf(limit,old.map { abs(it-base) }.middle()*3)
     fun outside(center: Double,band: Double)=recent.all { it>center+band } || recent.all { it<center-band }
-    val first=if(history===rows) points.take(5).map { it.second }
+    val anchor=if(history===rows) points.take(5)
         else history.asSequence().filter { e ->
             e.timeMs>=since && e.timeMs<points[points.size-3].first.timeMs &&
                 !e.diary.partial && compatible(e) && matchesStart(e,points.last().first) &&
                 (e.diary.stats[key]?.count ?: 1)>=minSamples
-        }.mapNotNull(::value).take(5).toList().takeIf { it.size==5 } ?: points.take(5).map { it.second }
+        }.mapNotNull { e -> value(e)?.takeIf { it.isFinite() }?.let { e to it } }
+            .take(5).toList().takeIf { it.size==5 } ?: points.take(5)
+    val first=anchor.map { it.second }
     val initial=first.middle()
     val originalBand=maxOf(limit,first.map { abs(it-initial) }.middle()*3)
     // A persistent drift can hide inside an expanding rolling band. Require
@@ -309,7 +348,8 @@ internal fun DiaryMetric.trend(rows: List<HealthEntry>,since: Long=0,limit: Doub
     val gradual=points.size>=12 && center.middle().let { (it-initial)*(median-it)>0 }
     val shifted=outside(initial,originalBand)
     if (shifted && !outside(base,radius) && (gradual || points.size>=12 || history.size>rows.size))
-        return Trend(points,initial,median,originalBand,changeState(median-initial,true),initial,gradual,base,anchored=true)
+        return Trend(points,initial,median,originalBand,changeState(median-initial,true),initial,gradual,base,
+            anchored=true,anchorRows=anchor.map { it.first },usesMedian=true)
     // An early hint stays informational, never a warning or push notification.
     val early=gradual && !shifted && abs(median-initial)>=originalBand*0.6 &&
         points.takeLast(10).zipWithNext().count { (a,b) -> (b.second-a.second)*(median-initial)>0 }>=7
@@ -317,5 +357,5 @@ internal fun DiaryMetric.trend(rows: List<HealthEntry>,since: Long=0,limit: Doub
     val spike=!repeated && abs(last-base)>radius
     val current=if(spike) last else median
     val state=if(repeated || spike) changeState(current-base,repeated) else DiaryState.USUAL
-    return Trend(points,base,current,radius,state,initial,rolling=base,earlyDrift=early && state==DiaryState.USUAL)
+    return Trend(points,base,current,radius,state,initial,rolling=base,earlyDrift=early && state==DiaryState.USUAL,usesMedian=!spike)
 }

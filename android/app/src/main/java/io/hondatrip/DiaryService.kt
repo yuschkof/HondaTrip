@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -111,7 +113,8 @@ internal fun serviceComparison(mark: ServiceMark,marks: List<ServiceMark>,rows: 
     return matching(groups.first).takeLast(10) to matching(groups.second).take(10)
 }
 
-@Composable internal fun ServiceHistory(marks: List<ServiceMark>,rows: List<HealthEntry>,edit: (String)->Unit,remove: (String)->Unit,add: ()->Unit) {
+@Composable internal fun ServiceHistory(marks: List<ServiceMark>,rows: List<HealthEntry>,edit: (String)->Unit,remove: (String)->Unit,
+                                       chart: (ServiceMark,DiaryMetric)->Unit,add: ()->Unit) {
     var selected by rememberSaveable { mutableStateOf("") }
     val current=marks.find { it.id==selected } ?: marks.firstOrNull()
     LazyColumn(contentPadding=PaddingValues(bottom=18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -123,12 +126,18 @@ internal fun serviceComparison(mark: ServiceMark,marks: List<ServiceMark>,rows: 
                 "Add a service date to compare trips before and after the work.")) }
         } else item {
             Sheet {
-                Text(current.title()+" · "+diaryDate(current.time).take(8),style=MaterialTheme.typography.titleMedium)
-                if(current.note.isNotEmpty()) Small(current.note)
-                Row {
-                    TextButton(onClick={edit(current.id)}) {Text(diaryText("Изменить","Edit"))}
-                    TextButton(onClick={remove(current.id)}) {Text(diaryText("Удалить","Remove"),color=accent)}
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Text(current.title()+" · "+diaryDate(current.time).take(8),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                    Box {
+                        var menu by remember(current.id) { mutableStateOf(false) }
+                        IconButton(onClick={menu=true}) { Icon(Icons.Default.MoreVert,diaryText("Действия с отметкой","Service actions")) }
+                        DropdownMenu(menu,{menu=false}) {
+                            DropdownMenuItem({Text(diaryText("Изменить","Edit"))},{menu=false; edit(current.id)})
+                            DropdownMenuItem({Text(diaryText("Удалить","Remove"),color=accent)},{menu=false; remove(current.id)})
+                        }
+                    }
                 }
+                if(current.note.isNotEmpty()) Small(current.note)
                 Small(diaryText("До → после · медианы до 10 поездок с каждой стороны. В скобках число поездок.",
                     "Before → after · medians of up to 10 trips each side. Counts in brackets."))
                 val keys=listOf("shift12","shift23","shift34","shift45","shift56","tp","ga","drive","slip","temp","power",
@@ -144,8 +153,8 @@ internal fun serviceComparison(mark: ServiceMark,marks: List<ServiceMark>,rows: 
                 if(pairs.isEmpty()) Small(diaryText("Пока нет подходящих замеров","No eligible readings yet"))
                 for ((m,values) in pairs) {
                     fun show(a: List<Double>)=if(a.isEmpty()) "—" else m.format(a.middle())+" (${a.size})"
-                    Column {
-                        Text(m.title,style=MaterialTheme.typography.titleSmall)
+                    Column(Modifier.fillMaxWidth().clickable { chart(current,m) }.padding(vertical=6.dp)) {
+                        Text(m.title+"  ›",style=MaterialTheme.typography.titleSmall,color=blue)
                         Small(show(values.first)+" → "+show(values.second))
                         if(minOf(values.first.size,values.second.size)>=3) Difference(m,values.first.middle(),values.second.middle())
                     }

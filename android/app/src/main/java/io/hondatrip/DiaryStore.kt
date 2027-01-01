@@ -120,8 +120,18 @@ internal fun sameTrip(a: HealthEntry,b: HealthEntry): Boolean {
 }
 
 internal fun canUpgrade(old: HealthEntry,next: HealthEntry)=old.diary.revision<next.diary.revision &&
+    (old.diary.files.size<=1 || sameRecordingParts(old.diary.files,next.diary.files)) &&
     !next.diary.partial && kotlin.math.abs(old.timeMs-next.timeMs)<=5000 &&
     kotlin.math.abs(old.durationSec-next.durationSec)<=5
+
+internal fun sameRecordingParts(original: List<DiaryFile>,parsed: List<DiaryFile>): Boolean {
+    if(original.size!=parsed.size) return false
+    val ordered=original.sortedBy { it.first }
+    if(ordered.zipWithNext().any { (a,b) -> a.last>b.first }) return false
+    return ordered.zip(parsed.sortedBy { it.first }).all { (a,b) ->
+        a.name==b.name && kotlin.math.abs(a.first-b.first)<=5000 && kotlin.math.abs(a.last-b.last)<=5000
+    }
+}
 
 internal object DiaryStore {
     private fun SQLiteDatabase.putTrip(car: String,e: HealthEntry) {
@@ -203,31 +213,37 @@ internal object DiaryStore {
         added
     }
 
-    // Upgrade complete recordings only. Never replace a full live summary
-    // with a recording that covered just part of it, or bind it to another car.
-    fun upgrade(ctx: Context,car: String,book: DiaryBook,decoder: Decoder): DiaryBook {
+    // Rebuild linked parts as one session, only for the car that owns them.
+    private fun rebuild(ctx: Context,book: DiaryBook,decoder: Decoder): List<HealthEntry> {
         val dir=File(ctx.filesDir,"trips")
-        val updates=book.entries.mapNotNull { old ->
+        return book.entries.mapNotNull { old ->
             if(old.diary.revision>=DIARY_VERSION || old.diary.partial) return@mapNotNull null
-            val name=old.diary.files.singleOrNull()?.name ?: old.id.takeIf { old.source=="csv" && validDiaryFile(it) }
-                ?: return@mapNotNull null
-            val file=File(dir,name)
-            if(!file.isFile) return@mapNotNull null
-            val next=parseTripHealthCsv(file,decoder) ?: return@mapNotNull null
+            val names=old.diary.files.sortedBy { it.first }.map { it.name }
+                .ifEmpty { if(old.source=="csv") listOf(old.id) else emptyList() }
+            if(names.isEmpty() || names.any { !validDiaryFile(it) }) return@mapNotNull null
+            val parts=names.map { File(dir,it) }
+            if(parts.any { !it.isFile }) return@mapNotNull null
+            val next=parseTripHealthParts(parts,decoder) ?: return@mapNotNull null
             if(!canUpgrade(old,next)) return@mapNotNull null
             next.copy(id=old.id,source=old.source,diary=next.diary.copy(preset=old.diary.preset))
         }
+    }
+
+    fun upgrade(ctx: Context,car: String,book: DiaryBook,decoder: Decoder): DiaryBook {
+        val updates=rebuild(ctx,book,decoder)
         if(updates.isEmpty()) return book
         merge(ctx,car,DiaryBook(updates))
         return read(ctx,car)
     }
 
     fun scan(ctx: Context,car: String,decoder: Decoder): Pair<Int,Int> {
-        val known=access(ctx) { entries(null) }.filter { !it.diary.partial && it.diary.revision>=1 }
+        val updates=rebuild(ctx,read(ctx,car),decoder)
+        // Claimed files, including old fragments, must never be imported as separate trips.
+        val known=access(ctx) { entries(null) }.filter { !it.diary.partial }
             .flatMap { it.diary.files }.mapTo(mutableSetOf()) { it.name }
         val dir=File(ctx.filesDir,"trips")
         val candidates=dir.listFiles().orEmpty().filter { validDiaryFile(it.name) && it.name !in known }
         val rows=candidates.mapNotNull { parseTripHealthCsv(it,decoder) }
-        return merge(ctx,car,DiaryBook(rows)) to (candidates.size-rows.size)
+        return merge(ctx,car,DiaryBook(updates+rows)) to (candidates.size-rows.size)
     }
 }

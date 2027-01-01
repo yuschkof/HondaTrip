@@ -168,7 +168,12 @@ private val wheelKeys=listOf("TCM_NWHLFL","TCM_NWHLFR","TCM_NWHLRL","TCM_NWHLRR"
                                 M3IconBox(bg=tint,fg=blue) {
                                     Icon(painterResource(R.drawable.diagnostic),null,Modifier.size(19.dp))
                                 }
-                                if(diary?.changed==true) StatusTag(diaryText("Сдвиг","Change"),warnAmber)
+                                when(diary?.state) {
+                                    DiaryState.CHECK -> StatusTag(diaryText("Проверить","Check"),accent)
+                                    DiaryState.REPEATED -> StatusTag(diaryText("Сдвиг","Change"),warnAmber)
+                                    DiaryState.SPIKE -> StatusTag(diaryText("Разово","Once"),warnAmber)
+                                    else -> Unit
+                                }
                             }
                             Text(Ui.healthJournal,style=MaterialTheme.typography.titleSmall)
                             Small(diary?.label ?: Ui.healthJournalSummary)
