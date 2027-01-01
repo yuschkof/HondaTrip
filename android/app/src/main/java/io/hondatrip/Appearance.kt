@@ -93,7 +93,7 @@ internal enum class Mode(private val titleText: () -> String) {
             secondaryContainer=Color(0xFFDBEBFF), onSecondaryContainer=Color(0xFF095EA6))
     }
     SideEffect {
-        val window=(context as Activity).window
+        val window=(context as? Activity)?.window ?: return@SideEffect
         WindowCompat.getInsetsController(window,window.decorView).apply {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark
